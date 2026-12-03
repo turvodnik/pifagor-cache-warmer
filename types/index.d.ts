@@ -41,6 +41,11 @@ declare module 'claude-code' {
       sawResponse: boolean
       /** The idle gap after which the cache was found cold although it should have lasted; 0 = none seen. */
       shortAfterMs: number
+      /**
+       * The longest idle gap the cache was seen to outlive since it last went cold too soon; 0 = none.
+       * One cold request after a gap no longer than this is the cache dropped early, not a shorter cache.
+       */
+      survivedMs: number
       /** True when the invisible ping found nothing to repeat, so the visible one is used, until the next request. */
       waitsForMessage: boolean
       /** True once this process has restored the session's saved values from the store. */

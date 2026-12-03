@@ -105,6 +105,7 @@ const CONTEXT = { plugin: 'cache-keep-warm', key: 'contextTokens' } as const
 const WAITING = { plugin: 'cache-keep-warm', key: 'isWaiting' } as const
 const SAW_RESPONSE = { plugin: 'cache-keep-warm', key: 'sawResponse' } as const
 const SHORT_AFTER = { plugin: 'cache-keep-warm', key: 'shortAfterMs' } as const
+const SURVIVED = { plugin: 'cache-keep-warm', key: 'survivedMs' } as const
 const WAITS = { plugin: 'cache-keep-warm', key: 'waitsForMessage' } as const
 const RESTORED = { plugin: 'cache-keep-warm', key: 'restored' } as const
 const PING_ERROR = { plugin: 'cache-keep-warm', key: 'pingError' } as const
@@ -231,18 +232,30 @@ function correctTtl(base: KeepWarmTtl, shortAfterMs: number): KeepWarmTtl {
 }
 
 // Each request after an idle gap shows whether the cache outlived that gap: a read clears an
-// earlier "went cold too soon"; a re-write after a gap the cache should have survived records one.
+// earlier "went cold too soon" and proves the cache lasts at least that long; a re-write after a
+// gap the cache should have survived records one. Except once per such proof: a re-write after a
+// gap the cache has already outlived means it was dropped early, not that it is shorter (the
+// API's cache is best-effort: on 2026-12-03 every overnight session's cache went cold within
+// half an hour, after hours of pings that read it), and that request has just cached it again for its full
+// length. Returns true for that case; a second one in a row counts as a shorter cache.
 async function observe($: EngineInterface, gapMs: number, usage: ModelUsage) {
   const total = usage.cache_read_input_tokens + usage.cache_creation_input_tokens
-  if (total === 0 || gapMs < EVIDENCE_GAP_MS) return
+  if (total === 0 || gapMs < EVIDENCE_GAP_MS) return false
+  const { value: survived = 0 } = await $.state.get(SURVIVED)
   if (usage.cache_read_input_tokens >= HIT_SHARE * total) {
     await $.state.set(SHORT_AFTER, 0)
-    return
+    if (gapMs > survived) await $.state.set(SURVIVED, gapMs)
+    return false
   }
   const { value: ttl = null } = await $.state.get(TTL)
-  const { value: shortAfter = 0 } = await $.state.get(SHORT_AFTER)
   const expected = ttl?.reason === 'observed' ? HOUR_MS : (ttl?.ms ?? HOUR_MS)
-  if (gapMs < expected - PING_MARGIN_MS) await $.state.set(SHORT_AFTER, shortAfter > 0 ? Math.min(shortAfter, gapMs) : gapMs)
+  if (gapMs >= expected - PING_MARGIN_MS) return false
+  await $.state.set(SURVIVED, 0)
+  // The pings' gaps vary by a check or two, hence the margin.
+  if (gapMs <= survived + PING_MARGIN_MS) return true
+  const { value: shortAfter = 0 } = await $.state.get(SHORT_AFTER)
+  await $.state.set(SHORT_AFTER, shortAfter > 0 ? Math.min(shortAfter, gapMs) : gapMs)
+  return false
 }
 
 async function save($: EngineInterface) {
@@ -342,8 +355,12 @@ async function ping($: EngineInterface, startedAt: number, lastRequestAt: number
   const { value: pings = [] } = await $.state.get(PINGS)
   await $.state.set(PINGS, [...pings, done].slice(-MAX_PINGS))
   // A ping that found the cache cold proves the cache is shorter than assumed, which pauses
-  // keep-warm (another cold ping would only pay for a full re-write again).
-  await observe($, startedAt - lastRequestAt, r.usage)
+  // keep-warm (another cold ping would only pay for a full re-write again), unless the cache had
+  // already outlived as long a gap: then it was dropped early, and this ping has cached it again.
+  const gapMs = startedAt - lastRequestAt
+  if (await observe($, gapMs, r.usage)) {
+    $.ui.toast(`Keep-warm ping found the cache cold, though it had lasted ${minutes(gapMs)} min before. The ping cached the conversation again; keep-warm carries on.`)
+  }
   await $.state.set(LAST, startedAt)
   await save($)
 }

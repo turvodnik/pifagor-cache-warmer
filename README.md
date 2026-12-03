@@ -136,7 +136,7 @@ flowchart LR
 
 1. **Your settings**, if you set one: `promptCacheTtl`, `CLAUDE_CODE_PROMPT_CACHE_TTL`, `FORCE_PROMPT_CACHING_5M` or `ENABLE_PROMPT_CACHING_1H`.
 2. **Otherwise your plan.** A Claude subscription within its usage limits gets one hour. Once you are over the limit (paying with usage credits), or on an API key or a cloud provider, it is five minutes.
-3. **Then it checks what really happens.** Every request shows whether it read the conversation from the cache or had to re-write it. If the cache went cold sooner than expected, keep-warm pauses and tells you, and resumes once the cache is seen lasting again. So if Claude Code ever changes how long the cache lasts, the mod follows.
+3. **Then it checks what really happens.** Every request shows whether it read the conversation from the cache or had to re-write it. If the cache went cold sooner than expected, keep-warm pauses and tells you, and resumes once the cache is seen lasting again. So if Claude Code ever changes how long the cache lasts, the mod follows. One exception: if a ping finds the cache cold after a wait the cache had already lasted, the cache was dropped early (Anthropic keeps it on a best-effort basis), not shortened. That ping has just cached the conversation again, so keep-warm carries on. A second cold ping in a row pauses it.
 
 Claude Code reports your plan only with an answer, so after a restart the mod uses the length your plan showed last time until the session answers again.
 
