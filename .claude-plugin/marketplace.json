@@ -1,15 +1,15 @@
 {
-  "name": "cache-keep-warm",
-  "description": "Cache Keep-Warm, a Claude Code mod for your session's prompt cache",
+  "name": "pifagor-cache-warmer",
+  "description": "Пифагор Кэш Вармер, мод для Claude Code",
   "owner": {
-    "name": "AndreiC81",
-    "url": "https://github.com/andreichiritescu"
+    "name": "Pifagor Studio",
+    "url": "https://github.com/turvodnik"
   },
   "plugins": [
     {
-      "name": "cache-keep-warm",
+      "name": "pifagor-cache-warmer",
       "source": "./",
-      "description": "Shows how long your session's prompt cache stays warm, and can keep it warm in the background while you are away"
+      "description": "Показывает, сколько ещё проживёт кэш диалога, и греет его в фоне, пока вас нет"
     }
   ]
 }

@@ -13,15 +13,15 @@ const LONG = 400_000
 const SURFACES = ['terminal', 'desktop'] as const
 
 const BAND = {
-  plugin: 'cache-keep-warm',
+  plugin: 'pifagor-cache-warmer',
   component: 'AbovePrompt',
   props: { hasSurvey: false, isCollapsed: false, isFocused: false, isWorking: false, maxRows: 4, bodyColumns: 140, scroll: { offset: 0, bodyRows: 4 }, view: {} },
 } as const
 const PANEL = {
-  plugin: 'cache-keep-warm',
+  plugin: 'pifagor-cache-warmer',
   component: 'Pane',
   requestId: 'keepwarm',
-  props: { title: 'Прогрев кеша', isFocused: true, bodyColumns: 50, placement: 'dock', scroll: { offset: 0, bodyRows: 28 }, view: {} },
+  props: { title: 'Прогрев кэша', isFocused: true, bodyColumns: 50, placement: 'dock', scroll: { offset: 0, bodyRows: 28 }, view: {} },
 } as const
 
 // What stands for Claude Code beneath the mod: a subscription with an hour of cache.
@@ -204,7 +204,7 @@ test('панель меняет вид, цвета и умный режим', as
     await band.press({ key: 'settings' })
     expect(seen.opened.at(-1)).toMatchObject({ id: 'keepwarm', focus: true })
     const ui = await $.ui.mount({ ...PANEL, surface })
-    expect(await shown(ui)).toContain('Кеш горячий')
+    expect(await shown(ui)).toContain('Кэш горячий')
     await ui.press({ key: 'design-dots' })
     expect(await shown(band)).toContain('●●●')
     await ui.press({ key: 'design-mini' })
@@ -231,7 +231,7 @@ test('панель меняет вид, цвета и умный режим', as
     await ui.unmount()
     await band.unmount()
   }
-  expect(seen.config[0]).toMatchObject({ key: 'cache-keep-warm.title_mark', value: false })
+  expect(seen.config[0]).toMatchObject({ key: 'pifagor-cache-warmer.title_mark', value: false })
 })
 
 test('виджет открывается в приложении сам и рисуется без кнопок', async ($, on) => {

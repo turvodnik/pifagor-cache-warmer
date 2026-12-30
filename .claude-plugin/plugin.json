@@ -1,14 +1,14 @@
 {
-  "name": "cache-keep-warm",
-  "displayName": "Cache Keep-Warm",
-  "version": "1.0.13-ru.1",
-  "description": "Показывает, сколько ещё проживёт кеш сессии, и греет его в фоне, пока вас нет. Русская версия с панелью настроек",
+  "name": "pifagor-cache-warmer",
+  "displayName": "Пифагор Кэш Вармер",
+  "version": "1.1.0",
+  "description": "Показывает, сколько ещё проживёт кэш диалога, и греет его в фоне, пока вас нет. На основе Cache Keep-Warm (AndreiC81)",
   "author": {
-    "name": "AndreiC81",
-    "url": "https://github.com/andreichiritescu"
+    "name": "Pifagor Studio",
+    "url": "https://github.com/turvodnik"
   },
-  "homepage": "https://github.com/andreichiritescu/claude-code-cache-keep-warm",
-  "repository": "https://github.com/andreichiritescu/claude-code-cache-keep-warm",
+  "homepage": "https://github.com/turvodnik/pifagor-cache-warmer",
+  "repository": "https://github.com/turvodnik/pifagor-cache-warmer",
   "license": "MIT",
   "keywords": [
     "prompt-cache",
@@ -18,8 +18,8 @@
     "mod"
   ],
   "icon": "./docs/images/icon.png",
-  "documentationUrl": "https://github.com/andreichiritescu/claude-code-cache-keep-warm#readme",
-  "supportUrl": "https://github.com/andreichiritescu/claude-code-cache-keep-warm/issues",
+  "documentationUrl": "https://github.com/turvodnik/pifagor-cache-warmer#readme",
+  "supportUrl": "https://github.com/turvodnik/pifagor-cache-warmer/issues",
   "privacyPolicyUrl": "https://github.com/andreichiritescu/claude-code-cache-keep-warm#what-it-runs-reads-and-sends",
   "termsOfServiceUrl": "https://github.com/andreichiritescu/claude-code-cache-keep-warm/blob/main/LICENSE",
   "types": "./types/index.d.ts",

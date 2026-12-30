@@ -52,7 +52,7 @@ const SCALE_COLUMNS = 40
 const DETAIL_GAP = 2
 // The settings panel, and its small form in the desktop app's side column: one pane, two seats.
 const PANE = 'keepwarm'
-const PANE_TITLE = 'Прогрев кеша'
+const PANE_TITLE = 'Пифагор Кэш Вармер'
 const PANE_COLUMNS = 50
 const PANE_ROWS = 28
 // While keep-warm is on, the session's title in the app's list starts with this mark. The app
@@ -97,7 +97,7 @@ const WAITS_TEXT = 'начнём греть после вашего сообще
 // After an app restart Claude Code can repeat (fork) a conversation only once it has answered in
 // this run. Until then the ping is a real message instead: it shows in the chat, Claude answers
 // "ok", and from then on the pings are invisible again. Same window, so never on a cold cache.
-const VISIBLE_PING_TEXT = 'Пинг мода Cache Keep-Warm, чтобы кеш не остыл. Ответь ровно "ок" и ничего больше. Инструменты не используй.'
+const VISIBLE_PING_TEXT = 'Пинг мода «Пифагор Кэш Вармер», чтобы кэш не остыл. Ответь ровно "ок" и ничего больше. Инструменты не используй.'
 const SHOWS_IN_CHAT = ' (будет виден в чате)'
 // The visible ping is a real turn, and after a restart Claude Code re-sends the project's
 // instruction files (CLAUDE.md, the files it imports, MEMORY.md) with it: 130k tokens in a big
@@ -110,28 +110,28 @@ const VISIBLE_PING_ROOM = 30_000
 const VISIBLE_PING_MAX_FILL = 0.75
 const NEARLY_FULL_TEXT = 'диалог почти заполнен: ждём ваше сообщение'
 
-const LAST = { plugin: 'cache-keep-warm', key: 'lastRequestAt' } as const
-const KEEP_WARM = { plugin: 'cache-keep-warm', key: 'keepWarm' } as const
-const STOP_AT = { plugin: 'cache-keep-warm', key: 'stopAt' } as const
-const ON_SINCE = { plugin: 'cache-keep-warm', key: 'onSince' } as const
-const PREFS = { plugin: 'cache-keep-warm', key: 'prefs' } as const
-const TITLE_MARKED = { plugin: 'cache-keep-warm', key: 'titleMark' } as const
-const TOTALS = { plugin: 'cache-keep-warm', key: 'totals' } as const
-const MUTED = { plugin: 'cache-keep-warm', key: 'isMuted' } as const
-const LAST_USE = { plugin: 'cache-keep-warm', key: 'lastUse' } as const
-const WIDGET_CLOSED = { plugin: 'cache-keep-warm', key: 'widgetClosed' } as const
-const NOW = { plugin: 'cache-keep-warm', key: 'now' } as const
-const PINGS = { plugin: 'cache-keep-warm', key: 'pings' } as const
-const TTL = { plugin: 'cache-keep-warm', key: 'ttl' } as const
-const CONTEXT = { plugin: 'cache-keep-warm', key: 'contextTokens' } as const
-const WAITING = { plugin: 'cache-keep-warm', key: 'isWaiting' } as const
-const SAW_RESPONSE = { plugin: 'cache-keep-warm', key: 'sawResponse' } as const
-const SHORT_AFTER = { plugin: 'cache-keep-warm', key: 'shortAfterMs' } as const
-const SURVIVED = { plugin: 'cache-keep-warm', key: 'survivedMs' } as const
-const WAITS = { plugin: 'cache-keep-warm', key: 'waitsForMessage' } as const
-const RESTORED = { plugin: 'cache-keep-warm', key: 'restored' } as const
-const PING_ERROR = { plugin: 'cache-keep-warm', key: 'pingError' } as const
-const NEARLY_FULL = { plugin: 'cache-keep-warm', key: 'nearlyFull' } as const
+const LAST = { plugin: 'pifagor-cache-warmer', key: 'lastRequestAt' } as const
+const KEEP_WARM = { plugin: 'pifagor-cache-warmer', key: 'keepWarm' } as const
+const STOP_AT = { plugin: 'pifagor-cache-warmer', key: 'stopAt' } as const
+const ON_SINCE = { plugin: 'pifagor-cache-warmer', key: 'onSince' } as const
+const PREFS = { plugin: 'pifagor-cache-warmer', key: 'prefs' } as const
+const TITLE_MARKED = { plugin: 'pifagor-cache-warmer', key: 'titleMark' } as const
+const TOTALS = { plugin: 'pifagor-cache-warmer', key: 'totals' } as const
+const MUTED = { plugin: 'pifagor-cache-warmer', key: 'isMuted' } as const
+const LAST_USE = { plugin: 'pifagor-cache-warmer', key: 'lastUse' } as const
+const WIDGET_CLOSED = { plugin: 'pifagor-cache-warmer', key: 'widgetClosed' } as const
+const NOW = { plugin: 'pifagor-cache-warmer', key: 'now' } as const
+const PINGS = { plugin: 'pifagor-cache-warmer', key: 'pings' } as const
+const TTL = { plugin: 'pifagor-cache-warmer', key: 'ttl' } as const
+const CONTEXT = { plugin: 'pifagor-cache-warmer', key: 'contextTokens' } as const
+const WAITING = { plugin: 'pifagor-cache-warmer', key: 'isWaiting' } as const
+const SAW_RESPONSE = { plugin: 'pifagor-cache-warmer', key: 'sawResponse' } as const
+const SHORT_AFTER = { plugin: 'pifagor-cache-warmer', key: 'shortAfterMs' } as const
+const SURVIVED = { plugin: 'pifagor-cache-warmer', key: 'survivedMs' } as const
+const WAITS = { plugin: 'pifagor-cache-warmer', key: 'waitsForMessage' } as const
+const RESTORED = { plugin: 'pifagor-cache-warmer', key: 'restored' } as const
+const PING_ERROR = { plugin: 'pifagor-cache-warmer', key: 'pingError' } as const
+const NEARLY_FULL = { plugin: 'pifagor-cache-warmer', key: 'nearlyFull' } as const
 
 // The module's own variables start over on a reload; what must survive one is in $.state.
 // `titleMark` is the user's "Mark the session title" setting; changing it in /config reloads
@@ -380,7 +380,7 @@ async function ping($: EngineInterface, startedAt: number, lastRequestAt: number
     const status = r.status ?? 0
     if (status >= 400 && status < 500 && status !== 429) {
       await $.state.set(PING_ERROR, `HTTP ${status}`)
-      $.ui.toast(`Пинг не прошёл (HTTP ${status}), кеш остынет как обычно.`)
+      $.ui.toast(`Пинг не прошёл (HTTP ${status}), кэш остынет как обычно.`)
       return
     }
     $.ui.toast(`Пинг не прошёл (HTTP ${status || '?'}), повторим через ${PING_RETRY_MS / 1000} с.`)
@@ -398,7 +398,7 @@ async function ping($: EngineInterface, startedAt: number, lastRequestAt: number
   // already outlived as long a gap: then it was dropped early, and this ping has cached it again.
   const gapMs = startedAt - lastRequestAt
   if (await observe($, gapMs, r.usage)) {
-    $.ui.toast(`Кеш пропал раньше срока, хотя до этого держался ${span(gapMs)}. Пинг записал его заново, греем дальше.`)
+    $.ui.toast(`Кэш пропал раньше срока, хотя до этого держался ${span(gapMs)}. Пинг записал его заново, греем дальше.`)
   }
   await $.state.set(LAST, startedAt)
   await save($)
@@ -467,7 +467,7 @@ async function tick($: EngineInterface) {
   const { value: stopAt = 0 } = await $.state.get(STOP_AT)
   if (isOn && stopAt > 0 && t >= stopAt) {
     await setKeepWarm($, false, 0)
-    $.ui.toast(`Прогрев выключен в ${clockTime(stopAt)}, как вы просили. Кеш остынет сам.`)
+    $.ui.toast(`Прогрев выключен в ${clockTime(stopAt)}, как вы просили. Кэш остынет сам.`)
     return
   }
   // Invisible once the conversation has answered in this run; before that, the visible ping,
@@ -489,7 +489,7 @@ async function tick($: EngineInterface) {
   const { value: pings = [] } = await $.state.get(PINGS)
   if (isOn && stopAt === 0 && pings.length >= MAX_PINGS) {
     await setKeepWarm($, false, 0)
-    $.ui.toast(`Прогрев выключился сам: ${pingCount(MAX_PINGS)} подряд без вас. Кеш остынет.`)
+    $.ui.toast(`Прогрев выключился сам: ${pingCount(MAX_PINGS)} подряд без вас. Кэш остынет.`)
     return
   }
   live.pingPendingUntil = t + PING_PENDING_MS
@@ -557,7 +557,7 @@ async function setPrefs($: EngineInterface, change: Partial<KeepWarmPrefs>) {
 
 // The title mark is a plugin setting Claude Code itself keeps (it is in /config too). Writing it reloads the mod.
 async function setTitleMark($: EngineInterface, isOn: boolean) {
-  const { deny } = await $.config.set({ key: 'cache-keep-warm.title_mark', value: isOn })
+  const { deny } = await $.config.set({ key: 'pifagor-cache-warmer.title_mark', value: isOn })
   if (deny) {
     $.ui.toast(`Настройка не изменилась: ${deny}`)
     return
@@ -627,7 +627,7 @@ async function snapshot($: EngineInterface) {
 
   const isPaused = isActive && ttl !== null && !canKeepWarm
   const status = isPaused ? 'на паузе' : !isOn ? SMART_NAME[smart] : onSince > 0 ? (t - onSince < 60_000 ? 'включён только что' : `включён ${span(t - onSince)}`) : 'включён'
-  const main = last === 0 ? 'кеша пока нет' : isWarm ? span(remaining) : `остыл в ${clockTime(expiresAt)}`
+  const main = last === 0 ? 'кэша пока нет' : isWarm ? span(remaining) : `остыл в ${clockTime(expiresAt)}`
   const until = isWarm ? ` до ${clockTime(expiresAt)}` : ''
   const nextPing = isWarm && isGuarded ? `${clockTime(expiresAt - PING_LEAD_MS)}${isNextVisible ? SHOWS_IN_CHAT : ''}` : ''
 
@@ -635,9 +635,9 @@ async function snapshot($: EngineInterface) {
   const alerts: string[] = []
   if (isWaiting && isWarm) alerts.push('Claude ждёт ваш ответ')
   if (ttl && !canKeepWarm) {
-    if (ttl.reason === 'observed') alerts.push(`кеш пропал через ${span(shortAfter)}, раньше срока`)
-    else if (ttl.reason === 'overage') alerts.push(`лимит плана исчерпан, кеш живёт ${cacheLength(ttl.ms)}`)
-    else alerts.push(`кеш живёт ${cacheLength(ttl.ms)} (${ttl.reason === 'api' ? 'API-ключ' : 'ваши настройки'}), для прогрева нужен час`)
+    if (ttl.reason === 'observed') alerts.push(`кэш пропал через ${span(shortAfter)}, раньше срока`)
+    else if (ttl.reason === 'overage') alerts.push(`лимит плана исчерпан, кэш живёт ${cacheLength(ttl.ms)}`)
+    else alerts.push(`кэш живёт ${cacheLength(ttl.ms)} (${ttl.reason === 'api' ? 'API-ключ' : 'ваши настройки'}), для прогрева нужен час`)
   } else if (isActive) {
     if (pingError) alerts.push(`пинг не прошёл: ${pingError}`)
     else if (!ttl) alerts.push(WAITS_TEXT)
@@ -652,7 +652,7 @@ async function snapshot($: EngineInterface) {
   if (contextTokens > 0 && last > 0) {
     if (!isWarm) details.push(`следующее сообщение перезапишет ${tokens(contextTokens)}`)
     else if (!isGuarded && remaining < EXPIRING_MS) details.push(`потом перезапись ${tokens(contextTokens)}`)
-    else details.push(`в кеше ${tokens(contextTokens)}`)
+    else details.push(`в кэше ${tokens(contextTokens)}`)
   }
 
   return { isOn, smart, isMuted: smart === 'muted', totals, now: t, stopAt, pings, ttl, contextTokens, isNextVisible, prefs, isGuarded, expiresAt, isWarm, share, mood, color, canToggle, status, main, until, nextPing, alerts, details, last }
@@ -661,7 +661,7 @@ async function snapshot($: EngineInterface) {
 const TTL_REASON = { subscription: 'подписка', api: 'API-ключ', overage: 'лимит плана исчерпан', setting: 'ваши настройки', observed: 'остывал раньше срока' } as const
 
 function pingLine(p: KeepWarmPing) {
-  return `${clockTime(p.at)} · ${p.isHit ? `прочитано ${tokens(p.read)} из кеша` : 'кеш уже остыл'}`
+  return `${clockTime(p.at)} · ${p.isHit ? `прочитано ${tokens(p.read)} из кэша` : 'кэш уже остыл'}`
 }
 
 async function warmFor($: EngineInterface, forMs: number) {
@@ -683,12 +683,12 @@ function signed(n: number) {
 function totalRows(totals: KeepWarmTotals): [string, string][] {
   return [
     ['Пинги', `${totals.pings}, потрачено ${tokens(totals.spent)}`],
-    ['Возвраты в тёплый кеш', `${totals.returns}, сбережено ${tokens(totals.saved)}`],
+    ['Возвраты в тёплый кэш', `${totals.returns}, сбережено ${tokens(totals.saved)}`],
   ]
 }
 
 function balanceText(totals: KeepWarmTotals) {
-  return `${pingCount(totals.pings)} за ${tokens(totals.spent)}, возвратов в тёплый кеш ${totals.returns}, баланс ${signed(totals.saved - totals.spent)}`
+  return `${pingCount(totals.pings)} за ${tokens(totals.spent)}, возвратов в тёплый кэш ${totals.returns}, баланс ${signed(totals.saved - totals.spent)}`
 }
 
 // The samples in the panel: a cache two thirds full, and the colours from hot to nearly lost.
@@ -705,7 +705,7 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: COMMAND,
-      description: 'Прогрев кеша этой сессии: вкл [3ч | до 18:00], выкл, авто, статус, настройки',
+      description: 'Прогрев кэша этой сессии: вкл [3ч | до 18:00], выкл, авто, статус, настройки',
       argumentHint: '[3ч | до 18:00 | выкл | авто | настройки]',
       immediate: true,
     })
@@ -876,7 +876,7 @@ export const register: Register = (on, options) => {
         if (e.reason === 'error') {
           const why = e.answer.trim() || 'ошибка API'
           await $.state.set(PING_ERROR, why)
-          $.ui.toast(`Пинг не прошёл: ${why}. Кеш остынет как обычно.`)
+          $.ui.toast(`Пинг не прошёл: ${why}. Кэш остынет как обычно.`)
         }
       }
     }
@@ -909,13 +909,13 @@ export const register: Register = (on, options) => {
     const s = await snapshot($)
     const lines = [
       s.isOn
-        ? `Прогрев ${s.status}${s.stopAt ? `, выключится в ${clockTime(s.stopAt)}` : `, выключится сам после ${MAX_PINGS} пингов подряд`}. Примерно за ${span(PING_LEAD_MS)} до остывания диалог перечитывается из кеша в фоне. Остывший кеш не трогаем.`
-        : `Прогрев ${s.status}.`,
+        ? `Прогрев: ${s.status}${s.stopAt ? `, выключится в ${clockTime(s.stopAt)}` : `, выключится сам после ${MAX_PINGS} пингов подряд`}. Примерно за ${span(PING_LEAD_MS)} до остывания диалог перечитывается из кэша в фоне. Остывший кэш не трогаем.`
+        : `Прогрев: ${s.status}.`,
     ]
     if (!s.isOn && !s.isMuted && s.prefs.smart) lines.push(`Умный режим сам греет диалоги от ${tokens(SMART_MIN_TOKENS)} токенов: ${hoursName(s.prefs)}, перерывы ${limitName(s.prefs)}.`)
     if (s.isOn && s.isNextVisible) lines.push('После запуска приложения первый пинг будет коротким сообщением в чате, следующие незаметны.')
-    if (s.ttl) lines.push(`Кеш этой сессии живёт ${cacheLength(s.ttl.ms)} (${TTL_REASON[s.ttl.reason]}).`)
-    if (s.ttl && s.ttl.ms < KEEP_WARM_MIN_TTL_MS) lines.push(`Прогрев работает, только если кеш живёт от ${span(KEEP_WARM_MIN_TTL_MS)}.`)
+    if (s.ttl) lines.push(`Кэш этой сессии живёт ${cacheLength(s.ttl.ms)} (${TTL_REASON[s.ttl.reason]}).`)
+    if (s.ttl && s.ttl.ms < KEEP_WARM_MIN_TTL_MS) lines.push(`Прогрев работает, только если кэш живёт от ${span(KEEP_WARM_MIN_TTL_MS)}.`)
     for (const p of s.pings.slice(-HISTORY_SHOWN)) lines.push(pingLine(p))
     if (s.totals.pings > 0) lines.push(`Итог по всем сессиям: ${balanceText(s.totals)}.`)
     return { text: lines.join('\n') }

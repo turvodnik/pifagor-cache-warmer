@@ -100,11 +100,11 @@ export function moodOf(hasCache: boolean, share: number, isGuarded: boolean): Mo
 }
 
 export const MOOD_TITLE: Record<Mood, string> = {
-  none: 'Кеша пока нет',
-  warm: 'Кеш горячий',
-  cooling: 'Кеш остывает',
-  urgent: 'Кеш вот-вот остынет',
-  cold: 'Кеш остыл',
+  none: 'Кэша пока нет',
+  warm: 'Кэш горячий',
+  cooling: 'Кэш остывает',
+  urgent: 'Кэш вот-вот остынет',
+  cold: 'Кэш остыл',
 }
 
 const TRAFFIC: Record<Mood, Color | undefined> = { none: undefined, warm: 'success', cooling: 'warning', urgent: 'error', cold: undefined }

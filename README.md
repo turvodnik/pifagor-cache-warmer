@@ -1,8 +1,8 @@
-# Pythagore cache-warm
+# Пифагор Кэш Вармер
 
-Наша версия мода [Cache Keep-Warm](https://github.com/andreichiritescu/claude-code-cache-keep-warm) для Claude Code. Показывает, сколько ещё проживёт кеш диалога, и греет его в фоне, пока вас нет. Работает в приложении (вкладка Code) и в терминале.
+Наша версия мода [Cache Keep-Warm](https://github.com/andreichiritescu/claude-code-cache-keep-warm) для Claude Code. Показывает, сколько ещё проживёт кэш диалога, и греет его в фоне, пока вас нет. Работает в приложении (вкладка Code) и в терминале.
 
-Внутри мод по-прежнему называется `cache-keep-warm`, команда `/keepwarm`: так проще забирать обновления автора. Описание исходной версии лежит в [README.original.md](README.original.md).
+Команда осталась прежней, `/keepwarm`. Описание исходной версии лежит в [README.original.md](README.original.md).
 
 ## Установка на другой компьютер
 
@@ -16,8 +16,8 @@ gh auth setup-git
 Затем поставьте мод:
 
 ```sh
-claude plugin marketplace add https://github.com/turvodnik/Pythagore-cache-warm
-claude plugin install cache-keep-warm@cache-keep-warm
+claude plugin marketplace add https://github.com/turvodnik/pifagor-cache-warmer
+claude plugin install pifagor-cache-warmer@pifagor-cache-warmer
 ```
 
 Откройте новую сессию или наберите `/reload-plugins` в открытой. Установка общая для приложения и терминала.
@@ -25,11 +25,11 @@ claude plugin install cache-keep-warm@cache-keep-warm
 Обновление, когда в репозитории вышла новая версия:
 
 ```sh
-claude plugin marketplace update cache-keep-warm
-claude plugin update cache-keep-warm@cache-keep-warm
+claude plugin marketplace update pifagor-cache-warmer
+claude plugin update pifagor-cache-warmer@pifagor-cache-warmer
 ```
 
-Исходную версию рядом не ставьте: у них одно имя.
+Исходный Cache Keep-Warm рядом не ставьте: оба будут греть один и тот же диалог.
 
 ## Что умеет
 

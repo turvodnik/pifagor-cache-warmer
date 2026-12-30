@@ -44,7 +44,7 @@ export type KeepWarmTtl = { ms: number; reason: 'subscription' | 'api' | 'overag
 
 declare module 'claude-code' {
   interface PluginState {
-    'cache-keep-warm': {
+    'pifagor-cache-warmer': {
       /** When the main conversation's last model request started (ms since epoch); 0 = unknown. */
       lastRequestAt: number
       /** Whether this session keeps its cache warm. */
