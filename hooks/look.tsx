@@ -158,21 +158,22 @@ export function circleOf(share: number) {
 // (16 points in the list's font, measured over every emoji of macOS). The dot without colour takes 4.
 const DOT_ALIVE = '⦁'
 const DOT_COLD = '∘'
-// Three bars, whole from the bottom up as many as thirds of the cache's life are left, the rest broken.
-const BARS = ['☷', '☳', '☱', '☰'] as const
+// Four rows, filled from the bottom up as many as quarters of the cache's life are left: a filled row is
+// two dots, an empty one is one. Half as wide as a letter, and every row stays in sight.
+const BARS = ['⡇', '⣇', '⣧', '⣷', '⣿'] as const
 const TITLE_COLORS: Record<Exclude<KeepWarmPalette, 'calm'>, Record<Exclude<Mood, 'none'>, string>> = {
   traffic: { warm: '🟢', cooling: '🟡', urgent: '🔴', cold: '⚪' },
   heat: { warm: '🟠', cooling: '🟡', urgent: '🔵', cold: '⚪' },
 }
-// The quarter circles are 1.4.0's dots, still in front of some titles.
-export const TITLE_MARKS = /^(?:⦁|∘|☷|☳|☱|☰|○|◔|◑|◕|●|🟢|🟡|🔴|🟠|🔵|⚪) /u
+// The quarter circles (1.4.0) and the trigrams (1.4.1, 1.4.2) still stand in front of some titles.
+export const TITLE_MARKS = /^(?:⦁|∘|⡇|⣇|⣧|⣷|⣿|☷|☳|☱|☰|○|◔|◑|◕|●|🟢|🟡|🔴|🟠|🔵|⚪) /u
 export const TITLE_STYLES = [{ id: 'dot', name: 'Точка' }, { id: 'bars', name: 'Столбик' }, { id: 'color', name: 'Цветная' }] as const
 
 /** The mark before the session's title: the same life of the cache the line shows, in the same palette. */
 export function titleMarkOf(prefs: KeepWarmPrefs, mood: Mood, share: number, isGuarded: boolean) {
   if (mood === 'none') return ''
   if (prefs.titleStyle === 'dot') return `${share > 0 ? DOT_ALIVE : DOT_COLD} `
-  if (prefs.titleStyle === 'bars') return `${BARS[Math.min(3, Math.max(0, Math.ceil(share * 3)))]} `
+  if (prefs.titleStyle === 'bars') return `${BARS[Math.min(4, Math.max(0, Math.ceil(share * 4)))]} `
   if (prefs.palette === 'calm') return isGuarded && mood !== 'cold' ? '🟢 ' : '⚪ '
   return `${TITLE_COLORS[prefs.palette][mood]} `
 }

@@ -21,8 +21,8 @@ export type KeepWarmPrefs = {
   /** Whether the desktop app's side column gets the small widget by itself. */
   sideWidget: boolean
   /**
-   * The mark before the session's title: a small dot, hollow once the cache is cold, a column of three
-   * bars that empties from the top, or a bigger circle in the palette's colours.
+   * The mark before the session's title: a small dot, hollow once the cache is cold, a narrow column of
+   * four rows that empties from the top, or a bigger circle in the palette's colours.
    */
   titleStyle: 'dot' | 'bars' | 'color'
   /** How many minutes before the cache's end the ping goes out. */

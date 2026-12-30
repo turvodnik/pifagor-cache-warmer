@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { DEFAULT_PREFS, priceOf, readCommand, readOwn, readPrefs, smartOf, titleMarkOf } from './look'
+import { DEFAULT_PREFS, priceOf, readCommand, readOwn, readPrefs, smartOf, TITLE_MARKS, titleMarkOf } from './look'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -410,7 +410,9 @@ test('метка повторяет остаток кэша: точкой, ст�
   const dot = (share: number) => titleMarkOf({ ...DEFAULT_PREFS, titleStyle: 'dot' }, 'warm', share, true)
   expect([1, 0.7, 0.4, 0.1, 0].map(dot)).toEqual(['⦁ ', '⦁ ', '⦁ ', '⦁ ', '∘ '])
   const bars = (share: number) => titleMarkOf(DEFAULT_PREFS, 'warm', share, true)
-  expect([1, 0.7, 0.6, 0.3, 0].map(bars)).toEqual(['☰ ', '☰ ', '☱ ', '☳ ', '☷ '])
+  expect([1, 0.7, 0.4, 0.1, 0].map(bars)).toEqual(['⣿ ', '⣷ ', '⣧ ', '⣇ ', '⡇ '])
+  // Marks of earlier versions come off as well.
+  for (const mark of ['⣿', '⡇', '☰', '☷', '◕', '⦁', '🟢']) expect(`${mark} Диалог`.replace(TITLE_MARKS, '')).toBe('Диалог')
   const color = (palette: 'traffic' | 'heat' | 'calm', isGuarded: boolean) =>
     (['warm', 'cooling', 'urgent', 'cold'] as const).map(mood => titleMarkOf({ ...DEFAULT_PREFS, titleStyle: 'color', palette }, mood, 0.5, isGuarded).trim()).join('')
   expect(color('traffic', false)).toBe('🟢🟡🔴⚪')
@@ -427,12 +429,12 @@ test('метка стоит, пока прогрев включён, и меня
   await start($)
   await talk($, 't1')
   await clock.advance(MIN)
-  expect(seen.title).toBe('☰ Диалог')
+  expect(seen.title).toBe('⣿ Диалог')
   await clock.advance(39 * MIN)
-  expect(seen.title).toBe('☳ Диалог')
+  expect(seen.title).toBe('⣧ Диалог')
   // The ping gives the cache another hour.
   await clock.advance(15 * MIN)
-  expect(seen.title).toBe('☰ Диалог')
+  expect(seen.title).toBe('⣿ Диалог')
   const ui = await $.ui.mount({ ...PANEL, surface: 'desktop' })
   await ui.press({ key: 'tab-look' })
   await ui.press({ key: 'mark-dot' })
@@ -462,9 +464,9 @@ test('название, которое набрал человек, «Авто»
   expect(await shown(ui)).toContain('Это название набрали вы')
   await ui.unmount()
   await command($, '3ч')
-  expect(seen.title).toBe('☰ Диалог')
+  expect(seen.title).toBe('⣿ Диалог')
   await clock.advance(30 * MIN)
-  expect(seen.title).toBe('☰ Диалог')
+  expect(seen.title).toBe('⣿ Диалог')
   await command($, 'выкл')
   expect(seen.title).toBe('Диалог')
 })
