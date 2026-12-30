@@ -1,6 +1,6 @@
 {
   "name": "pifagor-cache-warmer",
-  "description": "Пифагор Кэш Вармер, мод для Claude Code",
+  "description": "Pifagor Cache Warmer, a mod for Claude Code / Пифагор Кэш Вармер, мод для Claude Code",
   "owner": {
     "name": "Pifagor Studio",
     "url": "https://github.com/turvodnik"
@@ -9,7 +9,7 @@
     {
       "name": "pifagor-cache-warmer",
       "source": "./",
-      "description": "Показывает, сколько ещё проживёт кэш диалога, и греет его в фоне, пока вас нет"
+      "description": "Shows how long the conversation's prompt cache has left and keeps it warm while you are away / Показывает, сколько ещё проживёт кэш диалога, и греет его, пока вас нет"
     }
   ]
 }

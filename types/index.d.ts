@@ -1,9 +1,10 @@
 /**
  * What the mod remembers per session id in `$.store`, so a relaunch keeps it. `ttl` is the cache
  * length in effect when it was saved (absent before 1.0.3); `savedAt` when it was saved, which
- * ages the entry for the weekly clean-up (absent before 1.0.4). `isMuted` is 1.1.0's word for the choice "off".
+ * ages the entry for the weekly clean-up (absent before 1.0.4); `since` when a process last took the
+ * session up (absent before 1.7.0). `isMuted` is 1.1.0's word for the choice "off".
  */
-export type KeepWarmSaved = { lastRequestAt: number; keepWarm: boolean; stopAt: number; ttl?: KeepWarmTtl; savedAt?: number; onSince?: number; choice?: KeepWarmChoice; own?: KeepWarmOwn; appliedAt?: number; isMuted?: boolean }
+export type KeepWarmSaved = { lastRequestAt: number; keepWarm: boolean; stopAt: number; ttl?: KeepWarmTtl; savedAt?: number; onSince?: number; choice?: KeepWarmChoice; own?: KeepWarmOwn; appliedAt?: number; since?: number; isMuted?: boolean }
 
 /** What a session does while it is not kept warm by hand: `default` follows the person's setting for every session. */
 export type KeepWarmChoice = 'default' | 'auto' | 'off'
@@ -16,8 +17,13 @@ export type KeepWarmPalette = 'traffic' | 'heat' | 'calm'
 export type KeepWarmShare = 'read' | 'written' | 'fresh'
 export type KeepWarmUsage = Record<KeepWarmShare, number> | null
 
+/** The language the person chose for the mod: Russian, English, or the computer's own. */
+export type KeepWarmLang = 'auto' | 'ru' | 'en'
+
 /** What the person chose in the settings panel; kept in `$.store` under `prefs`, shared by every session. */
 export type KeepWarmPrefs = {
+  /** The language of every text; `auto` is the computer's. */
+  lang: KeepWarmLang
   design: KeepWarmDesign
   palette: KeepWarmPalette
   /** Whether the line above the prompt says how long the cache has left. */
@@ -69,6 +75,51 @@ export type KeepWarmPing = { at: number; isHit: boolean; read: number }
  * showed is also kept in `$.store` under `plan-ttl`, shared by every session.
  */
 export type KeepWarmTtl = { ms: number; reason: 'subscription' | 'api' | 'overage' | 'setting' | 'observed' } | null
+
+/** One thing the person asked for in Orca. `id` grows; `at` is when it was asked (ms since epoch). */
+export type KeepWarmOrder = { id: number; at: number } & (
+  | { kind: 'mode'; mode: 'off' | 'auto' | 'timer' | 'open' | 'common' }
+  | { kind: 'hours'; hours: number }
+  | { kind: 'own' | 'prefs'; change: Record<string, unknown> }
+  | { kind: 'apply' }
+)
+
+/** An order from Orca that was not carried out, and why, in words for the person. */
+export type KeepWarmFailure = { id: number; text: string }
+
+/** What Orca shows of a session; kept in `$.store` under `orca-view:<session id>`. Times are ms since epoch, 0 = none. */
+export type KeepWarmView = {
+  v: number
+  at: number
+  /** The language in force, for Orca to speak too (absent before 1.8.0, which spoke Russian). */
+  lang?: 'ru' | 'en'
+  /** Orca's own number of the chat; '' in a terminal. */
+  chat: string
+  /** The last order this session has dealt with. */
+  done: number
+  /** The last order that failed; absent once a later one succeeds. */
+  failed?: KeepWarmFailure
+  mode: 'off' | 'auto' | 'timer' | 'open'
+  isOwnMode: boolean
+  isGuarded: boolean
+  canToggle: boolean
+  status: string
+  explain: string[]
+  alerts: string[]
+  lastRequestAt: number
+  expiresAt: number
+  ttl: KeepWarmTtl
+  stopAt: number
+  nextPingAt: number
+  isNextVisible: boolean
+  contextTokens: number
+  usage: KeepWarmUsage
+  pings: KeepWarmPing[]
+  pingCount: number
+  prefs: KeepWarmPrefs
+  own: KeepWarmOwn
+  totals: KeepWarmTotals
+}
 
 declare module 'claude-code' {
   interface PluginState {

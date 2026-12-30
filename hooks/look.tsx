@@ -2,13 +2,15 @@
 // what a person types. The hooks module works the figures out and draws with these.
 import type { Color, Elements } from 'claude-code'
 
-import type { KeepWarmChoice, KeepWarmDesign, KeepWarmOwn, KeepWarmPalette, KeepWarmPrefs, KeepWarmShare, KeepWarmSmartHours, KeepWarmTotals, KeepWarmUsage } from '../types'
+import { langNow, say } from './lang'
+import type { KeepWarmChoice, KeepWarmDesign, KeepWarmLang, KeepWarmOwn, KeepWarmPalette, KeepWarmPrefs, KeepWarmShare, KeepWarmSmartHours, KeepWarmTotals, KeepWarmUsage } from '../types'
 
 const MIN_MS = 60_000
 const HOUR_MS = 60 * MIN_MS
 const DAY_MS = 24 * HOUR_MS
 
 export const DEFAULT_PREFS: KeepWarmPrefs = {
+  lang: 'auto',
   design: 'blocks',
   palette: 'traffic',
   time: true,
@@ -28,10 +30,10 @@ export const DEFAULT_PREFS: KeepWarmPrefs = {
 export type Mode = 'off' | 'auto' | 'timer' | 'open'
 
 export const MODES: readonly { id: Mode; name: string }[] = [
-  { id: 'off', name: 'Выкл' },
-  { id: 'auto', name: 'Авто' },
-  { id: 'timer', name: 'На время' },
-  { id: 'open', name: 'Без срока' },
+  { id: 'off', get name() { return say('Выкл', 'Off') } },
+  { id: 'auto', get name() { return say('Авто', 'Auto') } },
+  { id: 'timer', get name() { return say('На время', 'Timer') } },
+  { id: 'open', get name() { return say('Без срока', 'No limit') } },
 ]
 
 export const MAX_HOURS = 24
@@ -49,8 +51,8 @@ const PINGS_PER_REWRITE = 19
 export function priceOf(pings: number) {
   const share = Math.round((pings / PINGS_PER_REWRITE) * 100)
   return pings >= PINGS_PER_REWRITE
-    ? `Цена: до ${pingsOf(pings)}. Невыгодно, записать кэш заново дешевле.`
-    : `Цена: до ${pingsOf(pings)}, это ${share}% от повторной записи кэша.`
+    ? say(`Цена: до ${pingsOf(pings)}. Невыгодно, записать кэш заново дешевле.`, `Cost: up to ${pingCount(pings)}. Not worth it, writing the cache again is cheaper.`)
+    : say(`Цена: до ${pingsOf(pings)}, это ${share}% от повторной записи кэша.`, `Cost: up to ${pingCount(pings)}, ${share}% of writing the cache again.`)
 }
 
 // The automatic mode's defaults come from measuring real sessions (60 days, December 2026): away for
@@ -61,9 +63,9 @@ const DAY_START = 8
 const DAY_END = 20
 
 export const SMART_HOURS: readonly { id: KeepWarmSmartHours; name: string }[] = [
-  { id: 'workdays', name: 'Будни с 8 до 20' },
-  { id: 'days', name: 'Каждый день с 8 до 20' },
-  { id: 'always', name: 'Круглосуточно' },
+  { id: 'workdays', get name() { return say('Будни с 8 до 20', 'Weekdays, 8 to 20') } },
+  { id: 'days', get name() { return say('Каждый день с 8 до 20', 'Every day, 8 to 20') } },
+  { id: 'always', get name() { return say('Круглосуточно', 'Around the clock') } },
 ]
 
 export const SMART_PINGS: readonly number[] = [1, 2, 3, 4, 5, 6]
@@ -72,12 +74,12 @@ export const SMART_PINGS: readonly number[] = [1, 2, 3, 4, 5, 6]
 export type Smart = 'off' | 'start' | 'short' | 'hours' | 'spent' | 'ready'
 
 export const SMART_NAME: Record<Smart, string> = {
-  off: 'прогрев выключен',
-  start: 'авто: ждёт ответа Claude',
-  short: 'авто: диалог короткий',
-  hours: 'авто: сейчас не греет',
-  spent: 'авто: перерыв затянулся',
-  ready: 'авто: греет',
+  get off() { return say('прогрев выключен', 'keep-warm is off') },
+  get start() { return say('авто: ждёт ответа Claude', "auto: waiting for Claude's answer") },
+  get short() { return say('авто: диалог короткий', 'auto: short conversation') },
+  get hours() { return say('авто: сейчас не греет', 'auto: outside its hours') },
+  get spent() { return say('авто: перерыв затянулся', 'auto: long break') },
+  get ready() { return say('авто: греет', 'auto: keeping warm') },
 }
 
 export function smartOf(
@@ -98,16 +100,16 @@ export function smartOf(
 }
 
 export const DESIGNS: readonly { id: KeepWarmDesign; name: string }[] = [
-  { id: 'blocks', name: 'Блоки' },
-  { id: 'line', name: 'Полоса' },
-  { id: 'dots', name: 'Точки' },
-  { id: 'mini', name: 'Минимум' },
+  { id: 'blocks', get name() { return say('Блоки', 'Blocks') } },
+  { id: 'line', get name() { return say('Полоса', 'Bar') } },
+  { id: 'dots', get name() { return say('Точки', 'Dots') } },
+  { id: 'mini', get name() { return say('Минимум', 'Minimal') } },
 ]
 
 export const PALETTES: readonly { id: KeepWarmPalette; name: string; hint: string }[] = [
-  { id: 'traffic', name: 'Светофор', hint: 'зелёный, жёлтый, красный' },
-  { id: 'heat', name: 'Тепло', hint: 'от оранжевого к синему' },
-  { id: 'calm', name: 'Спокойная', hint: 'зелёный, только когда греем' },
+  { id: 'traffic', get name() { return say('Светофор', 'Traffic light') }, get hint() { return say('зелёный, жёлтый, красный', 'green, yellow, red') } },
+  { id: 'heat', get name() { return say('Тепло', 'Heat') }, get hint() { return say('от оранжевого к синему', 'from orange to blue') } },
+  { id: 'calm', get name() { return say('Спокойная', 'Calm') }, get hint() { return say('зелёный, только когда греем', 'green only while keeping warm') } },
 ]
 
 /** How the cache is doing: `warm` and `cooling` by what is left, `urgent` when it is about to be lost. */
@@ -128,11 +130,11 @@ export function moodOf(hasCache: boolean, share: number, isGuarded: boolean): Mo
 }
 
 export const MOOD_TITLE: Record<Mood, string> = {
-  none: 'Кэша пока нет',
-  warm: 'Кэш горячий',
-  cooling: 'Кэш остывает',
-  urgent: 'Кэш вот-вот остынет',
-  cold: 'Кэш остыл',
+  get none() { return say('Кэша пока нет', 'No cache yet') },
+  get warm() { return say('Кэш горячий', 'Cache is hot') },
+  get cooling() { return say('Кэш остывает', 'Cache is cooling') },
+  get urgent() { return say('Кэш вот-вот остынет', 'Cache is about to expire') },
+  get cold() { return say('Кэш остыл', 'Cache is cold') },
 }
 
 const TRAFFIC: Record<Mood, Color | undefined> = { none: undefined, warm: 'success', cooling: 'warning', urgent: 'error', cold: undefined }
@@ -157,9 +159,9 @@ export function circleOf(share: number) {
 }
 
 export const SHARES: readonly { id: KeepWarmShare; name: string; short: string; color?: Color }[] = [
-  { id: 'read', name: 'Из кэша', short: 'кэш', color: 'success' },
-  { id: 'written', name: 'Новое', short: 'новое', color: 'warning' },
-  { id: 'fresh', name: 'Мимо кэша', short: 'мимо' },
+  { id: 'read', get name() { return say('Из кэша', 'From cache') }, get short() { return say('кэш', 'cache') }, color: 'success' },
+  { id: 'written', get name() { return say('Новое', 'New') }, get short() { return say('новое', 'new') }, color: 'warning' },
+  { id: 'fresh', get name() { return say('Мимо кэша', 'Uncached') }, get short() { return say('мимо', 'uncached') } },
 ]
 
 /** The chosen parts of the last request in percent; the three always add up to 100. */
@@ -185,7 +187,7 @@ const TITLE_COLORS: Record<Exclude<KeepWarmPalette, 'calm'>, Record<Exclude<Mood
 }
 // The quarter circles (1.4.0) and the trigrams (1.4.1, 1.4.2) still stand in front of some titles.
 export const TITLE_MARKS = /^(?:⦁|∘|⡇|⣇|⣧|⣷|⣿|☷|☳|☱|☰|○|◔|◑|◕|●|🟢|🟡|🔴|🟠|🔵|⚪) /u
-export const TITLE_STYLES = [{ id: 'dot', name: 'Точка' }, { id: 'bars', name: 'Столбик' }, { id: 'color', name: 'Цветная' }] as const
+export const TITLE_STYLES = [{ id: 'dot', get name() { return say('Точка', 'Dot') } }, { id: 'bars', get name() { return say('Столбик', 'Column') } }, { id: 'color', get name() { return say('Цветная', 'Colour') } }] as const
 
 /** The mark before the session's title: the same life of the cache the line shows, in the same palette. */
 export function titleMarkOf(prefs: KeepWarmPrefs, mood: Mood, share: number, isGuarded: boolean) {
@@ -239,31 +241,39 @@ export function clockTime(ms: number) {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
 }
 
-/** "меньше минуты", "47 мин", "1 ч 20 мин", "2 д 3 ч". */
+/** "меньше минуты", "47 мин", "1 ч 20 мин", "2 д 3 ч"; in English "47 min", "1 h 20 min", "2 d 3 h". */
 export function span(ms: number) {
-  if (ms < MIN_MS) return 'меньше минуты'
+  if (ms < MIN_MS) return say('меньше минуты', 'under a minute')
+  const [d, h, min] = [say('д', 'd'), say('ч', 'h'), say('мин', 'min')]
   const minutes = Math.floor((ms % HOUR_MS) / MIN_MS)
   const hours = Math.floor((ms % DAY_MS) / HOUR_MS)
   const days = Math.floor(ms / DAY_MS)
-  if (days > 0) return hours > 0 ? `${days} д ${hours} ч` : `${days} д`
-  if (hours > 0) return minutes > 0 ? `${hours} ч ${minutes} мин` : `${hours} ч`
-  return `${minutes} мин`
+  if (days > 0) return hours > 0 ? `${days} ${d} ${hours} ${h}` : `${days} ${d}`
+  if (hours > 0) return minutes > 0 ? `${hours} ${h} ${minutes} ${min}` : `${hours} ${h}`
+  return `${minutes} ${min}`
 }
 
 export function tokens(n: number) {
-  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace('.', ',')} млн` : `${Math.round(n / 1000)} тыс.`
+  if (n >= 1_000_000) {
+    const millions = (n / 1_000_000).toFixed(1)
+    return say(`${millions.replace('.', ',')} млн`, `${millions}M`)
+  }
+  const thousands = Math.round(n / 1000)
+  return say(`${thousands} тыс.`, `${thousands}k`)
 }
 
 /** 1 пинг, 2 пинга, 5 пингов. */
 export function pingCount(n: number) {
+  if (langNow() === 'en') return `${n} ${n === 1 ? 'ping' : 'pings'}`
   const tens = n % 100
   const ones = n % 10
   if (ones === 1 && tens !== 11) return `${n} пинг`
   return ones >= 2 && ones <= 4 && (tens < 12 || tens > 14) ? `${n} пинга` : `${n} пингов`
 }
 
-/** After "до": 1 пинга, 2 пингов. */
+/** After "до": 1 пинга, 2 пингов. English has no such form. */
 export function pingsOf(n: number) {
+  if (langNow() === 'en') return pingCount(n)
   return n % 10 === 1 && n % 100 !== 11 ? `${n} пинга` : `${n} пингов`
 }
 
@@ -279,12 +289,16 @@ export function fit(parts: readonly string[], room: number) {
   return shown
 }
 
+const LANG_IDS: readonly KeepWarmLang[] = ['auto', 'ru', 'en']
 const ON_MODES = ['auto', 'timer', 'open'] as const
 
 /** What the store held, whatever an earlier version wrote there. */
 export function readPrefs(value: unknown): KeepWarmPrefs {
   const v = (typeof value === 'object' && value !== null ? value : {}) as Partial<Record<keyof KeepWarmPrefs, unknown>>
+  // Up to 1.7.0 the mod spoke only Russian and kept no language: who set it up then goes on in Russian.
+  const isOlder = typeof value === 'object' && value !== null && v.lang === undefined
   return {
+    lang: isOlder ? 'ru' : (LANG_IDS.find(id => id === v.lang) ?? DEFAULT_PREFS.lang),
     design: DESIGNS.find(d => d.id === v.design)?.id ?? DEFAULT_PREFS.design,
     palette: PALETTES.find(p => p.id === v.palette)?.id ?? DEFAULT_PREFS.palette,
     time: typeof v.time === 'boolean' ? v.time : DEFAULT_PREFS.time,
@@ -323,19 +337,24 @@ export function readTotals(value: unknown): KeepWarmTotals {
 }
 
 const ON_WORDS = ['on', 'вкл', 'включи', 'включить', 'греть', 'грей']
-const OPEN_WORDS = ['без срока', 'всегда']
+const OPEN_WORDS = ['без срока', 'всегда', 'no limit', 'forever']
 const OFF_WORDS = ['off', 'выкл', 'выключи', 'выключить', 'стоп', 'stop']
 const STATUS_WORDS = ['', 'status', 'статус']
 const SMART_WORDS = ['auto', 'авто', 'умный']
-const COMMON_WORDS = ['как у всех', 'общие', 'common']
+const COMMON_WORDS = ['как у всех', 'общие', 'common', 'shared']
 const APPLY_WORDS = ['применить всем', 'применить ко всем', 'apply all']
 // Before "авто" or "выкл": the shared setting, not this session's.
 const ALL = /^(?:для всех|всем|все|all)\s+/
 const PANEL_WORDS = ['settings', 'настройки', 'панель']
+const LANG_WORDS: Record<KeepWarmLang, readonly string[]> = {
+  auto: ['язык авто', 'язык системы', 'language auto'],
+  ru: ['русский', 'по-русски', 'russian', 'язык русский', 'language russian'],
+  en: ['english', 'in english', 'английский', 'по-английски', 'язык английский', 'language english'],
+}
 const DURATION = /^(\d+(?:[.,]\d+)?)\s*(h|ч|час|часа|часов|m|min|м|мин)$/
 const UNTIL = /^(?:until|до)\s+(\d{1,2}):(\d{2})$/
 
-export type Asked = { kind: 'status' | 'off' | 'smart' | 'common' | 'all-off' | 'all-smart' | 'apply' | 'panel' | 'unknown' } | { kind: 'on'; stopAt: number }
+export type Asked = { kind: 'lang'; lang: KeepWarmLang } | { kind: 'status' | 'off' | 'smart' | 'common' | 'all-off' | 'all-smart' | 'apply' | 'panel' | 'unknown' } | { kind: 'on'; stopAt: number }
 
 /** "/keepwarm вкл 3ч", "/keepwarm до 18:00", "/keepwarm выкл", in Russian or English. `stopAt` 0 = no stop time. */
 export function readCommand(args: string, now: number): Asked {
@@ -346,6 +365,8 @@ export function readCommand(args: string, now: number): Asked {
   if (SMART_WORDS.includes(words)) return { kind: 'smart' }
   if (COMMON_WORDS.includes(words)) return { kind: 'common' }
   if (APPLY_WORDS.includes(words)) return { kind: 'apply' }
+  const lang = LANG_IDS.find(id => LANG_WORDS[id].includes(words))
+  if (lang) return { kind: 'lang', lang }
   if (ALL.test(words)) {
     const forAll = words.replace(ALL, '')
     return { kind: OFF_WORDS.includes(forAll) ? 'all-off' : SMART_WORDS.includes(forAll) ? 'all-smart' : 'unknown' }
