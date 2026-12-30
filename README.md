@@ -2,7 +2,7 @@
 
 English | [Русский](README.ru.md)
 
-A Claude Code mod that shows how long the prompt cache of your conversation has left, and keeps that cache warm while you are away. It works in the Claude desktop app (the Code tab) and in the terminal. For the chats of the [Orca](https://github.com/stablyai/orca) app there is a companion plugin, [Pifagor Cache for Orca](https://github.com/turvodnik/pf-orca-cache-warmer).
+A Claude Code mod that shows how long the prompt cache of your conversation has left, and keeps that cache warm while you are away. It works in the Claude desktop app (the Code tab) and in the terminal. For the chats of the [Orca](https://github.com/stablyai/orca) app there is a companion plugin, [Pifagor Cache for Orca](https://github.com/turvodnik/pifagor-cache-orca).
 
 ```
 ◕ ▰▰▰▰▰▰▰▱▱▱  42 min until 13:00  cache 100%  auto: keeping warm · ping at 12:52 · 412k cached  [Turn off] ⚙
@@ -47,7 +47,7 @@ Remove the original Cache Keep-Warm first if you have it, or both will warm the 
 | --- | --- |
 | Claude desktop app, Code tab | yes: line, panel, side widget, mark in the session list |
 | Terminal | yes: line and panel |
-| Orca, chats and terminal | yes. An Orca chat has no room for the line, so [Pifagor Cache for Orca](https://github.com/turvodnik/pf-orca-cache-warmer) draws it and the settings |
+| Orca, chats and terminal | yes. An Orca chat has no room for the line, so [Pifagor Cache for Orca](https://github.com/turvodnik/pifagor-cache-orca) draws it and the settings |
 | Subagents inside a session | their own cache is left alone, the main conversation is kept warm as usual |
 | Phone, a session that runs on your computer (Remote Control) | the warming goes on, since it happens on the computer. The mod can draw a short line and the settings for phones, but whether the Claude app shows them is up to the app. We have not tested it on a phone |
 | Cloud sessions, on a phone or in a browser | no: plugins installed on your computer do not travel there, and an idle cloud machine goes to sleep |
