@@ -550,3 +550,17 @@ test('виджет живёт отдельно от панели, закрыты
   expect([...panes.keys()]).toEqual(['keepwarm-widget'])
   await ui.unmount()
 })
+
+test('строка на месте, когда в памяти сессии настройки прошлой версии', async ($, on) => {
+  world(on, TUESDAY_NOON)
+  const { time: _time, shares: _shares, ...old } = DEFAULT_PREFS
+  // Right after /reload-plugins the line is drawn before the store is read again.
+  on('state.get', { plugin: 'pifagor-cache-warmer', key: 'prefs' }, () => ({ value: { value: old as typeof DEFAULT_PREFS, version: 1 } }))
+  on('state.get', { plugin: 'pifagor-cache-warmer', key: 'lastUsage' }, () => ({ value: { value: { read: 98, written: 1, fresh: 1 }, version: 1 } }))
+  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
+  const text = await shown(band)
+  expect(text).toContain('кэша пока нет')
+  expect(text).toContain('кэш 98%')
+  expect(text).not.toContain('не нарисовалась')
+  await band.unmount()
+})

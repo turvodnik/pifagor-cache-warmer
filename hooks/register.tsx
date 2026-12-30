@@ -164,6 +164,7 @@ const NEARLY_FULL = { plugin: 'pifagor-cache-warmer', key: 'nearlyFull' } as con
 // `isFirstRequest`: the first request after a start says nothing about the cache's length.
 // `markedFor`, `hadWidget`: what the last check saw, so the title and the widget follow a change.
 // `mark`: the title mark last worked out.
+// `band`, `bandSaved`: how the app last asked for the line above the prompt, and what of it the store has.
 // `titleRefused`: the app or the person turned the last rename down: not asked again until the next switch.
 const live: {
   storeKey: string
@@ -181,6 +182,8 @@ const live: {
   answersWithoutPlan: number
   roomChecked: boolean
   titleRefused: boolean
+  band: Record<string, string | number | boolean>
+  bandSaved: string
   markedFor: string
   mark: string
   hadWidget: boolean | undefined
@@ -200,6 +203,8 @@ const live: {
   answersWithoutPlan: 0,
   roomChecked: false,
   titleRefused: false,
+  band: {},
+  bandSaved: '',
   markedFor: '',
   mark: '',
   hadWidget: undefined,
@@ -520,8 +525,16 @@ async function visiblePing($: EngineInterface, startedAt: number) {
   }
 }
 
+const BAND_KEY = 'band-check'
+
 async function tick($: EngineInterface) {
   const t = await $.clock.now()
+  // Why the line is missing where it is: a render hook may not write, so what it saw is stored here.
+  const band = JSON.stringify(live.band)
+  if (live.bandSaved !== band) {
+    live.bandSaved = band
+    await $.store.set(BAND_KEY, { at: t, session: live.storeKey, ...live.band })
+  }
   const { sideWidget, palette, titleStyle } = await loadPrefs($)
   await obeyAll($)
   if (live.hadWidget !== sideWidget) {
@@ -647,8 +660,9 @@ async function setPrefs($: EngineInterface, change: Partial<KeepWarmPrefs>) {
 }
 
 // The settings in force in this session: the shared ones, with its own over them.
+// `readPrefs`: after /reload-plugins the session still holds what the version before stored, without the newer settings.
 async function prefsHere($: EngineInterface) {
-  const { value: shared = DEFAULT_PREFS } = await $.state.get(PREFS)
+  const shared = readPrefs((await $.state.get(PREFS)).value)
   const { value: own = {} } = await $.state.get(OWN)
   return { ...shared, ...own }
 }
@@ -727,7 +741,7 @@ async function snapshot($: EngineInterface) {
   const { value: sawResponse = false } = await $.state.get(SAW_RESPONSE)
   const { value: pingError = '' } = await $.state.get(PING_ERROR)
   const { value: nearlyFull = false } = await $.state.get(NEARLY_FULL)
-  const { value: shared = DEFAULT_PREFS } = await $.state.get(PREFS)
+  const shared = readPrefs((await $.state.get(PREFS)).value)
   const { value: own = {} } = await $.state.get(OWN)
   const prefs = await prefsHere($)
   const { value: totals = readTotals(undefined) } = await $.state.get(TOTALS)
@@ -1092,6 +1106,7 @@ export const register: Register = (on, options) => {
   // The line above the prompt. Nothing wraps: the time and the buttons keep their size, and only the
   // details that fit are drawn.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    live.band = { surface: e.surface, columns: e.props.bodyColumns, hasSurvey: e.props.hasSurvey, isCollapsed: e.props.isCollapsed }
     if (e.props.hasSurvey) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
@@ -1141,6 +1156,16 @@ export const register: Register = (on, options) => {
           {s.canToggle && <Button key="toggle" label={toggle} onPress={() => (s.mode === 'off' ? switchOn($) : chooseMode($, 'off'))} />}
           {hasSettings && <Button key="settings" label={settings} dimColor onPress={() => togglePanel($)} />}
         </Box>
+      </Box>
+    )
+  }).catch(($, e, next) => {
+    const { Box, Button, Text } = $.ui.resolve(e)
+    const reason = next.error.message ?? next.error.kind
+    live.band = { ...live.band, error: reason }
+    return (
+      <Box columnGap={DETAIL_GAP}>
+        <Text color="warning">Прогрев кэша: строка не нарисовалась ({reason.slice(0, 80)})</Text>
+        <Button key="settings" label="Настройки" onPress={() => togglePanel($)} />
       </Box>
     )
   })
