@@ -1,9 +1,9 @@
 import type { EngineInterface, ModelUsage, Register, SessionUsage } from 'claude-code'
 
-import type { KeepWarmChoice, KeepWarmPing, KeepWarmPrefs, KeepWarmSaved, KeepWarmTotals, KeepWarmTtl } from '../types'
+import type { KeepWarmChoice, KeepWarmOwn, KeepWarmPing, KeepWarmPrefs, KeepWarmSaved, KeepWarmTotals, KeepWarmTtl } from '../types'
 import {
   circleOf, clampHours, clockTime, colorOf, DEFAULT_PREFS, DESIGNS, fit, LEADS, MAX_HOURS, MODES, MOOD_TITLE, moodOf, PALETTES, pingCount, pingsOf, priceOf,
-  readCommand, readPrefs, readTotals, scale, scaleCells, SMART_HOURS, SMART_NAME, SMART_PINGS, SMART_SIZES, smartOf, span, tokens,
+  readCommand, readOwn, readPrefs, readTotals, scale, scaleCells, SMART_HOURS, SMART_NAME, SMART_PINGS, SMART_SIZES, smartOf, span, tokens,
 } from './look'
 import type { Mode } from './look'
 
@@ -54,12 +54,15 @@ const SETTINGS_COLUMNS = 56
 const SCALE_COLUMNS = 40
 // Space between the details, in the surface's own units (columns on the terminal).
 const DETAIL_GAP = 2
-// The settings panel, and its small form in the desktop app's side column: one pane, two seats.
+// The settings panel.
 const PANE = 'keepwarm'
+// The small form in the desktop app's side column is a pane of its own: under one id the panel took its
+// place, and closing the panel closed the widget with it.
+const WIDGET = 'keepwarm-widget'
 const PANE_TITLE = 'Пифагор Кэш Вармер'
 const PANE_COLUMNS = 50
 const PANE_ROWS = 28
-// While keep-warm is on, the session's title in the app's list starts with this mark. The app
+// While the session is kept warm, by hand or by the automatic mode, its title in the app's list starts with this mark. The app
 // asks before changing a title you typed yourself; titles it generated change without asking.
 const TITLE_MARK = '🟢 '
 // The userConfig key in plugin.json that switches the title mark off.
@@ -69,12 +72,19 @@ const DEFAULT_ON_OPTION = 'default_on'
 const TITLE_SYNC_MS = 5 * 60_000
 const GET_SESSION_TOOL = 'mcp__ccd_session_mgmt__get_session'
 const SET_TITLE_TOOL = 'mcp__ccd_session_mgmt__set_session_title'
+// A title nobody typed: the app changes it without asking.
+const FREE_TITLE = /\((?:auto-generated title|title set by an agent)\)/
 const TITLE_FIELD = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/
 const HISTORY_SHOWN = 5
+// In a list of the session's own settings: take the shared value.
+const AS_ALL = 'all'
+const TABS = [{ id: 'session', name: 'Эта сессия' }, { id: 'all', name: 'Все сессии' }] as const
 // The look, shared by every session on this computer.
 const PREFS_KEY = 'prefs'
 // What the pings cost and saved, summed over every session, in input tokens at the API's price
 // ratios: reading the cache costs a tenth of an input token, writing it for an hour costs two.
+// When the person last asked every session to drop its own settings; each obeys at its next check.
+const APPLY_KEY = 'apply-all'
 const TOTALS_KEY = 'totals'
 const READ_PRICE = 0.1
 const WRITE_PRICE = 2
@@ -119,6 +129,9 @@ const PREFS = { plugin: 'pifagor-cache-warmer', key: 'prefs' } as const
 const TITLE_MARKED = { plugin: 'pifagor-cache-warmer', key: 'titleMark' } as const
 const TOTALS = { plugin: 'pifagor-cache-warmer', key: 'totals' } as const
 const CHOICE = { plugin: 'pifagor-cache-warmer', key: 'choice' } as const
+const OWN = { plugin: 'pifagor-cache-warmer', key: 'own' } as const
+const APPLIED = { plugin: 'pifagor-cache-warmer', key: 'appliedAt' } as const
+const PANEL_TAB = { plugin: 'pifagor-cache-warmer', key: 'panelTab' } as const
 const PANEL_OPEN = { plugin: 'pifagor-cache-warmer', key: 'panelOpen' } as const
 const LAST_USE = { plugin: 'pifagor-cache-warmer', key: 'lastUse' } as const
 const WIDGET_CLOSED = { plugin: 'pifagor-cache-warmer', key: 'widgetClosed' } as const
@@ -146,6 +159,7 @@ const NEARLY_FULL = { plugin: 'pifagor-cache-warmer', key: 'nearlyFull' } as con
 // `answersWithoutPlan`: answers since the plan's windows were last seen.
 // `roomChecked`: whether this process has worked out if the visible ping fits.
 // `isFirstRequest`: the first request after a start says nothing about the cache's length.
+// `wasWarming`, `hadWidget`: what the last check saw, so the title and the widget follow a change.
 // `titleRefused`: the app or the person turned the last rename down: not asked again until the next switch.
 const live: {
   storeKey: string
@@ -163,6 +177,8 @@ const live: {
   answersWithoutPlan: number
   roomChecked: boolean
   titleRefused: boolean
+  wasWarming: boolean | undefined
+  hadWidget: boolean | undefined
 } = {
   storeKey: '',
   pingPendingUntil: 0,
@@ -179,6 +195,8 @@ const live: {
   answersWithoutPlan: 0,
   roomChecked: false,
   titleRefused: false,
+  wasWarming: undefined,
+  hadWidget: undefined,
 }
 
 function cacheLength(ms: number) {
@@ -276,7 +294,9 @@ async function save($: EngineInterface) {
   const { value: ttl = null } = await $.state.get(TTL)
   const { value: onSince = 0 } = await $.state.get(ON_SINCE)
   const { value: choice = 'default' } = await $.state.get(CHOICE)
-  const saved: KeepWarmSaved = { lastRequestAt, keepWarm, stopAt, ttl, onSince, choice, savedAt: await $.clock.now() }
+  const { value: own = {} } = await $.state.get(OWN)
+  const { value: appliedAt = 0 } = await $.state.get(APPLIED)
+  const saved: KeepWarmSaved = { lastRequestAt, keepWarm, stopAt, ttl, onSince, choice, own, appliedAt, savedAt: await $.clock.now() }
   await $.store.set(live.storeKey, saved)
 }
 
@@ -300,20 +320,51 @@ async function setKeepWarm($: EngineInterface, isOn: boolean, stopAt: number) {
 // "For a time" and "no limit" run over the session's own choice between automatic and off, which
 // is what it goes back to when the time is up.
 async function chooseMode($: EngineInterface, mode: Mode) {
+  if (mode !== 'off') await setOwn($, { onMode: mode })
   if (mode === 'off' || mode === 'auto') {
     await $.state.set(CHOICE, mode)
     await setKeepWarm($, false, 0)
   } else {
-    const { timerHours } = await loadPrefs($)
+    const { timerHours } = await prefsHere($)
     await setKeepWarm($, true, mode === 'timer' ? (await $.clock.now()) + timerHours * HOUR_MS : 0)
   }
-  if (mode !== 'off') await setPrefs($, { onMode: mode })
 }
 
 async function chooseHours($: EngineInterface, hours: number) {
   const timerHours = clampHours(hours)
-  await setPrefs($, { timerHours, onMode: 'timer' })
+  await setOwn($, { timerHours, onMode: 'timer' })
   await setKeepWarm($, true, (await $.clock.now()) + timerHours * HOUR_MS)
+}
+
+// Back to the mode shared by every session, whatever it is now or becomes later.
+async function followAll($: EngineInterface) {
+  await $.state.set(CHOICE, 'default')
+  await setKeepWarm($, false, 0)
+}
+
+// The shared settings everywhere, now: whatever sessions had of their own is dropped, their timers
+// included. The other sessions see the request in the store at their next check.
+async function applyToAll($: EngineInterface) {
+  await $.store.set(APPLY_KEY, await $.clock.now())
+  await obeyAll($)
+  $.ui.toast(`Общие настройки применены. Открытые сессии подхватят их за ${TICK_MS / 1000} секунд.`)
+}
+
+async function obeyAll($: EngineInterface) {
+  const at = await $.store.get(APPLY_KEY)
+  const { value: applied = 0 } = await $.state.get(APPLIED)
+  if (typeof at !== 'number' || at <= applied) return
+  await $.state.set(APPLIED, at)
+  await $.state.set(OWN, {})
+  await followAll($)
+}
+
+// The line's "on": the mode last picked here, else the shared one, else for a time.
+async function switchOn($: EngineInterface) {
+  const { value: own = {} } = await $.state.get(OWN)
+  if (own.onMode) return chooseMode($, own.onMode)
+  const { smart } = await loadPrefs($)
+  return smart ? followAll($) : chooseMode($, 'timer')
 }
 
 // The "On in new sessions" setting: keep-warm on for a session Claude Code started new and the
@@ -344,9 +395,8 @@ async function startOver($: EngineInterface) {
 // clears a mark a crash left behind) and every few minutes (a title the app regenerated loses
 // the mark). Outside the desktop app there are no session tools and nothing is marked.
 async function syncTitle($: EngineInterface) {
-  const { value: isOn = false } = await $.state.get(KEEP_WARM)
-  const { value: ttl = null } = await $.state.get(TTL)
-  const wantsMark = live.titleMark && isOn && !(ttl && ttl.ms < KEEP_WARM_MIN_TTL_MS)
+  const { isOn, smart, ttl } = await snapshot($)
+  const wantsMark = live.titleMark && (isOn || smart === 'ready') && !(ttl && ttl.ms < KEEP_WARM_MIN_TTL_MS)
   try {
     const found = await $.tool.call({ tool: GET_SESSION_TOOL, session_id: 'self' })
     if ('deny' in found && found.deny) return
@@ -355,6 +405,8 @@ async function syncTitle($: EngineInterface) {
     const title: string = JSON.parse(`"${match[1]}"`)
     const hasMark = title.startsWith(TITLE_MARK)
     if (wantsMark === hasMark || live.titleRefused) return
+    // The automatic mode comes and goes by itself: it must not raise the app's question about a typed title.
+    if (wantsMark && !isOn && !FREE_TITLE.test(found.text ?? '')) return
     const base = hasMark ? title.slice(TITLE_MARK.length) : title
     live.titleRefused = true
     const renamed = await $.tool.call({ tool: SET_TITLE_TOOL, session_id: 'self', title: wantsMark ? TITLE_MARK + base : base })
@@ -450,7 +502,13 @@ async function visiblePing($: EngineInterface, startedAt: number) {
 
 async function tick($: EngineInterface) {
   const t = await $.clock.now()
-  const { leadMin } = await loadPrefs($)
+  const { sideWidget } = await loadPrefs($)
+  await obeyAll($)
+  if (live.hadWidget !== sideWidget) {
+    live.hadWidget = sideWidget
+    void syncWidget($)
+  }
+  const { leadMin } = await prefsHere($)
   const usage = await $.session.usage()
   const { value: shortAfter = 0 } = await $.state.get(SHORT_AFTER)
   const ttl = correctTtl(await detectTtl($, usage), shortAfter)
@@ -471,17 +529,22 @@ async function tick($: EngineInterface) {
 
   const { value: isOn = false } = await $.state.get(KEEP_WARM)
   const { value: stopAt = 0 } = await $.state.get(STOP_AT)
-  if (isOn && stopAt > 0 && t >= stopAt) {
-    await setKeepWarm($, false, 0)
-    $.ui.toast(`Время прогрева вышло в ${clockTime(stopAt)}, как вы просили.`)
-    return
-  }
   // Invisible once the conversation has answered in this run; before that, the visible ping,
   // whose fit is worked out once so the line can say in advance when it has to wait.
   const { value: sawResponse = false } = await $.state.get(SAW_RESPONSE)
   const { value: waits = false } = await $.state.get(WAITS)
   const needsVisible = !sawResponse || waits
-  if (!isOn && (await smartState($, t, contextTokens, needsVisible)) !== 'ready') return
+  const isWarming = isOn || (await smartState($, t, contextTokens, needsVisible)) === 'ready'
+  if (live.wasWarming !== isWarming) {
+    live.wasWarming = isWarming
+    void syncTitle($)
+  }
+  if (isOn && stopAt > 0 && t >= stopAt) {
+    await setKeepWarm($, false, 0)
+    $.ui.toast(`Время прогрева вышло в ${clockTime(stopAt)}, как вы просили.`)
+    return
+  }
+  if (!isWarming) return
   if (needsVisible && !live.roomChecked) await checkRoom($, usage.context.window, contextTokens)
   const idle = t - last
   const isPingWindow =
@@ -506,7 +569,7 @@ async function tick($: EngineInterface) {
 
 // What the smart mode makes of this session now: see `smartOf`.
 async function smartState($: EngineInterface, t: number, contextTokens: number, isNextVisible: boolean) {
-  const { value: prefs = DEFAULT_PREFS } = await $.state.get(PREFS)
+  const prefs = await prefsHere($)
   const { value: choice = 'default' } = await $.state.get(CHOICE)
   const { value: lastUse = 0 } = await $.state.get(LAST_USE)
   const { value: ttl = null } = await $.state.get(TTL)
@@ -561,6 +624,20 @@ async function setPrefs($: EngineInterface, change: Partial<KeepWarmPrefs>) {
   await $.state.set(PREFS, prefs)
 }
 
+// The settings in force in this session: the shared ones, with its own over them.
+async function prefsHere($: EngineInterface) {
+  const { value: shared = DEFAULT_PREFS } = await $.state.get(PREFS)
+  const { value: own = {} } = await $.state.get(OWN)
+  return { ...shared, ...own }
+}
+
+// Touches this session alone. A value left undefined goes back to the shared one.
+async function setOwn($: EngineInterface, change: Partial<Record<keyof KeepWarmOwn, unknown>>) {
+  const { value: own = {} } = await $.state.get(OWN)
+  await $.state.set(OWN, readOwn({ ...own, ...change }))
+  await save($)
+}
+
 // The title mark is a plugin setting Claude Code itself keeps (it is in /config too). Writing it reloads the mod.
 async function setTitleMark($: EngineInterface, isOn: boolean) {
   const { deny } = await $.config.set({ key: 'pifagor-cache-warmer.title_mark', value: isOn })
@@ -574,22 +651,30 @@ async function setTitleMark($: EngineInterface, isOn: boolean) {
   await syncTitle($)
 }
 
-// The panel's small form in the desktop app's side column, opened by the mod itself.
-async function showWidget($: EngineInterface) {
+// The small form in the desktop app's side column follows the shared setting, except where the person closed it.
+async function syncWidget($: EngineInterface) {
   try {
     const { sideWidget } = await loadPrefs($)
     const { value: isClosed = false } = await $.state.get(WIDGET_CLOSED)
-    if (!sideWidget || isClosed) return
-    if (!(await $.session.surfaces()).includes('desktop')) return
-    if ((await $.ui.panes()).some(pane => pane.id === PANE)) return
-    await $.ui.open({ id: PANE, title: PANE_TITLE, placement: 'widget' })
+    const isOpen = (await $.ui.panes()).some(pane => pane.id === WIDGET)
+    if (!sideWidget && isOpen) await $.ui.close({ id: WIDGET })
+    if (!sideWidget || isOpen || isClosed || !(await $.session.surfaces()).includes('desktop')) return
+    await $.ui.open({ id: WIDGET, title: PANE_TITLE, placement: 'widget' })
   } catch (error) {
     $.ui.log(`keep-warm: виджет не открылся: ${String(error)}`)
   }
 }
 
-// The panel is open only when asked for. A pane keeps the seat it was first shown in, so the
-// widget is closed before the panel opens in its place.
+// Switched on by hand, it comes back here too, even after its cross was pressed.
+async function setWidget($: EngineInterface, isOn: boolean) {
+  await setPrefs($, { sideWidget: isOn })
+  live.hadWidget = isOn
+  if (isOn) await $.state.set(WIDGET_CLOSED, false)
+  await syncWidget($)
+}
+
+// The panel is open only when asked for. A pane keeps the seat it was first shown in, so one the
+// person has minimized is closed before it opens anew.
 async function openPanel($: EngineInterface) {
   if ((await $.ui.panes()).some(pane => pane.id === PANE)) await $.ui.close({ id: PANE })
   await $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, closeOnEscape: true, columns: PANE_COLUMNS, rows: PANE_ROWS })
@@ -600,7 +685,6 @@ async function openPanel($: EngineInterface) {
 async function togglePanel($: EngineInterface) {
   const { value: isOpen = false } = await $.state.get(PANEL_OPEN)
   if (!isOpen || !(await $.ui.panes()).some(pane => pane.id === PANE)) return openPanel($)
-  await $.state.set(WIDGET_CLOSED, true)
   await $.ui.close({ id: PANE })
   await $.state.set(PANEL_OPEN, false)
 }
@@ -621,7 +705,9 @@ async function snapshot($: EngineInterface) {
   const { value: sawResponse = false } = await $.state.get(SAW_RESPONSE)
   const { value: pingError = '' } = await $.state.get(PING_ERROR)
   const { value: nearlyFull = false } = await $.state.get(NEARLY_FULL)
-  const { value: prefs = DEFAULT_PREFS } = await $.state.get(PREFS)
+  const { value: shared = DEFAULT_PREFS } = await $.state.get(PREFS)
+  const { value: own = {} } = await $.state.get(OWN)
+  const prefs = await prefsHere($)
   const { value: totals = readTotals(undefined) } = await $.state.get(TOTALS)
   const { value: choice = 'default' } = await $.state.get(CHOICE)
   const { value: lastUse = 0 } = await $.state.get(LAST_USE)
@@ -681,10 +767,12 @@ async function snapshot($: EngineInterface) {
   const hours = mode === 'timer' ? clampHours(Math.ceil((stopAt - t) / HOUR_MS - 0.01)) : prefs.timerHours
   // What the session goes back to once its time is up.
   const isAutoNext = choice === 'auto' || (choice === 'default' && prefs.smart)
+  // Whether the mode was picked here, or is the one every session has.
+  const isOwnMode = isOn || choice !== 'default'
   const pingEvery = ttlMs - leadMs
   const autoUntil = lastUse + prefs.smartPings * pingEvery + ttlMs
 
-  return { isOn, mode, smart, hours, isAutoNext, pingEvery, autoUntil, isPanelOpen, totals, now: t, stopAt, pings, ttl, contextTokens, isNextVisible, prefs, isGuarded, expiresAt, isWarm, share, mood, color, canToggle, status, main, until, nextPing, alerts, details, last }
+  return { isOn, mode, isOwnMode, shared, own, smart, hours, isAutoNext, pingEvery, autoUntil, isPanelOpen, totals, now: t, stopAt, pings, ttl, contextTokens, isNextVisible, prefs, isGuarded, expiresAt, isWarm, share, mood, color, canToggle, status, main, until, nextPing, alerts, details, last }
 }
 
 const TTL_REASON = { subscription: 'подписка', api: 'API-ключ', overage: 'лимит плана исчерпан', setting: 'ваши настройки', observed: 'остывал раньше срока' } as const
@@ -694,6 +782,10 @@ function pingLine(p: KeepWarmPing) {
 }
 
 type Snapshot = Awaited<ReturnType<typeof snapshot>>
+
+function modeName(mode: Mode) {
+  return MODES.find(m => m.id === mode)?.name ?? ''
+}
 
 function hoursName(prefs: KeepWarmPrefs) {
   return (SMART_HOURS.find(h => h.id === prefs.smartHours)?.name ?? '').toLowerCase()
@@ -745,8 +837,8 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: COMMAND,
-      description: 'Прогрев кэша этой сессии: 3ч, до 18:00, без срока, авто, выкл, настройки',
-      argumentHint: '[3ч | до 18:00 | без срока | авто | выкл | настройки]',
+      description: 'Прогрев кэша этой сессии: 3ч, до 18:00, без срока, авто, выкл, как у всех. Для всех сессий: все авто, все выкл, применить всем. Панель: настройки',
+      argumentHint: '[3ч | до 18:00 | без срока | авто | выкл | как у всех | все авто | все выкл | применить всем | настройки]',
       immediate: true,
     })
 
@@ -771,7 +863,13 @@ export const register: Register = (on, options) => {
         await $.state.set(ON_SINCE, saved.onSince ?? 0)
         const choice: KeepWarmChoice = saved.choice ?? (saved.isMuted ? 'off' : 'default')
         await $.state.set(CHOICE, choice)
-      } else live.isUnseen = true
+        await $.state.set(OWN, readOwn(saved.own))
+        await $.state.set(APPLIED, saved.appliedAt ?? 0)
+      } else {
+        live.isUnseen = true
+        const at = await $.store.get(APPLY_KEY)
+        await $.state.set(APPLIED, typeof at === 'number' ? at : 0)
+      }
       await $.state.set(RESTORED, true)
       await save($)
       await switchOnIfNew($)
@@ -791,9 +889,10 @@ export const register: Register = (on, options) => {
 
     await tick($)
     $.clock.every(TICK_MS, () => void tick($))
-    void syncTitle($)
     $.clock.every(TITLE_SYNC_MS, () => void syncTitle($))
-    void showWidget($)
+    // Up to 1.2.0 the widget was the panel's own pane: one left from then is not the panel.
+    const { value: isPanelOpen = false } = await $.state.get(PANEL_OPEN)
+    if (!isPanelOpen && (await $.ui.panes()).some(pane => pane.id === PANE)) await $.ui.close({ id: PANE })
 
     return next(e)
   })
@@ -801,14 +900,19 @@ export const register: Register = (on, options) => {
   // The desktop app joins after the session has started: the side widget waits for it.
   on('session.attach', { surface: 'desktop' }, async ($, e, next) => {
     const result = await next(e)
-    void showWidget($)
+    void syncWidget($)
     return result
   })
 
-  // Closed by hand is closed: neither the panel nor the widget comes back by itself in this session.
+  // The panel and the widget close apart. A widget closed by hand does not come back by itself in this session.
   on('ui.close', { id: PANE }, async ($, e, next) => {
     const result = await next(e)
     await $.state.set(PANEL_OPEN, false)
+    return result
+  })
+
+  on('ui.close', { id: WIDGET }, async ($, e, next) => {
+    const result = await next(e)
     if (e.origin.kind === 'person') await $.state.set(WIDGET_CLOSED, true)
     return result
   })
@@ -933,7 +1037,7 @@ export const register: Register = (on, options) => {
   on('command.run', { command: COMMAND }, async ($, e) => {
     const asked = readCommand(e.args, await $.clock.now())
     if (asked.kind === 'unknown') {
-      return { text: 'Не понял. Примеры: /keepwarm 3ч, /keepwarm до 18:00, /keepwarm без срока, /keepwarm авто, /keepwarm выкл, /keepwarm настройки' }
+      return { text: 'Не понял. Примеры: /keepwarm 3ч, /keepwarm до 18:00, /keepwarm без срока, /keepwarm авто, /keepwarm выкл, /keepwarm как у всех, /keepwarm настройки. Для всех сессий: /keepwarm все авто, /keepwarm все выкл, /keepwarm применить всем' }
     }
     if (asked.kind === 'panel') {
       await openPanel($)
@@ -941,10 +1045,17 @@ export const register: Register = (on, options) => {
     }
     if (asked.kind === 'off') await chooseMode($, 'off')
     if (asked.kind === 'smart') await chooseMode($, 'auto')
+    if (asked.kind === 'common') await followAll($)
+    if (asked.kind === 'apply') await applyToAll($)
+    const isForAll = asked.kind === 'all-off' || asked.kind === 'all-smart'
+    if (isForAll) await setPrefs($, { smart: asked.kind === 'all-smart' })
     if (asked.kind === 'on') await setKeepWarm($, true, asked.stopAt)
 
     const s = await snapshot($)
-    const lines = [`Режим: ${MODES.find(m => m.id === s.mode)?.name ?? ''}. ${modeText(s).join(' ')}`]
+    const lines = [`Эта сессия: ${modeName(s.mode)}, ${s.isOwnMode ? 'выбрано здесь' : 'как у всех'}. ${modeText(s).join(' ')}`]
+    const forAll = `Все сессии: ${modeName(s.shared.smart ? 'auto' : 'off')}.`
+    if (isForAll) lines.unshift(`${forAll} Действует везде, где режим не выбран отдельно. Чтобы сбросить и там: /keepwarm применить всем.`)
+    else if (s.isOwnMode) lines.push(`${forAll} Вернуться к общему: /keepwarm как у всех.`)
     if (s.nextPing) lines.push(`Следующий пинг в ${s.nextPing}, за ${s.prefs.leadMin} мин до остывания.`)
     if (s.isOn && s.isNextVisible) lines.push('После запуска приложения первый пинг будет коротким сообщением в чате, следующие незаметны.')
     if (s.ttl) lines.push(`Кэш этой сессии живёт ${cacheLength(s.ttl.ms)} (${TTL_REASON[s.ttl.reason]}).`)
@@ -989,7 +1100,7 @@ export const register: Register = (on, options) => {
           ))}
         </Box>
         <Box flexShrink={0} gap="xs">
-          {s.canToggle && <Button key="toggle" label={toggle} onPress={() => chooseMode($, s.mode === 'off' ? s.prefs.onMode : 'off')} />}
+          {s.canToggle && <Button key="toggle" label={toggle} onPress={() => (s.mode === 'off' ? switchOn($) : chooseMode($, 'off'))} />}
           {hasSettings && <Button key="settings" label={settings} dimColor onPress={() => togglePanel($)} />}
         </Box>
       </Box>
@@ -998,7 +1109,7 @@ export const register: Register = (on, options) => {
 
   // The panel: how the cache is doing, the switch with a time, the look and the settings. In its
   // small seat (the desktop app's side column) only what reads at a glance, as clicks may not reach it.
-  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+  on('ui.render', { component: 'Pane', requestId: [PANE, WIDGET] }, async ($, e) => {
     const { Box, Button, Select, Text } = $.ui.resolve(e)
     const s = await snapshot($)
     const { value: hasTitleMark = live.titleMark } = await $.state.get(TITLE_MARKED)
@@ -1029,13 +1140,63 @@ export const register: Register = (on, options) => {
       ...(s.contextTokens > 0 ? [['Размер диалога', `${tokens(s.contextTokens)} токенов`] as [string, string]] : []),
     ]
     const toggles = [
-      { key: 'details', name: 'Подробности в строке', hint: 'Время пинга, счётчик, размер диалога', isOn: s.prefs.details, flip: () => setPrefs($, { details: !s.prefs.details }) },
-      { key: 'widget', name: 'Виджет сбоку', hint: 'Только в приложении, появляется в новых сессиях', isOn: s.prefs.sideWidget, flip: () => setPrefs($, { sideWidget: !s.prefs.sideWidget }) },
-      { key: 'title', name: 'Метка в списке сессий', hint: 'Зелёный кружок, пока греем вручную', isOn: hasTitleMark, flip: () => setTitleMark($, !hasTitleMark) },
+      { key: 'details', name: 'Подробности в строке', hint: 'Над полем ввода: время пинга, счётчик, размер', isOn: s.prefs.details, flip: () => setPrefs($, { details: !s.prefs.details }) },
+      { key: 'widget', name: 'Виджет сбоку', hint: 'В правой колонке приложения', isOn: s.prefs.sideWidget, flip: () => setWidget($, !s.prefs.sideWidget) },
+      { key: 'title', name: 'Метка в списке сессий', hint: 'Зелёный кружок, пока сессия греется', isOn: hasTitleMark, flip: () => setTitleMark($, !hasTitleMark) },
     ]
 
-    return (
+    const { value: tab = 'session' } = await $.state.get(PANEL_TAB)
+    const isAll = tab === 'all'
+    const ttlMs = s.ttl?.ms ?? HOUR_MS
+    const pingEvery = ttlMs - (isAll ? s.shared : s.prefs).leadMin * 60_000
+    // The same four settings in both halves: shared values, or this session's own over them.
+    const picker = (field: 'leadMin' | 'smartMin' | 'smartHours' | 'smartPings', label: string, values: { value: string; name: string; note?: string }[]) => {
+      const shared = String(s.shared[field])
+      const own = s.own[field]
+      return (
+        <Select
+          key={field}
+          label={label}
+          options={[
+            ...(isAll ? [] : [{ value: AS_ALL, label: `как у всех (${values.find(v => v.value === shared)?.name ?? shared})` }]),
+            ...values.map(v => ({ value: v.value, label: v.name + (v.note ?? '') })),
+          ]}
+          value={isAll ? shared : own === undefined ? AS_ALL : String(own)}
+          onSelect={value => {
+            const change = { [field]: value === AS_ALL ? undefined : field === 'smartHours' ? value : Number(value) }
+            void (isAll ? setPrefs($, readOwn(change)) : setOwn($, change))
+          }}
+        />
+      )
+    }
+    const tabs = (
+      <Box flexDirection="column" gap="xs">
+        <Box gap="xs" flexWrap="wrap">
+          {TABS.map(t => (
+            <Button key={`tab-${t.id}`} label={t.id === tab ? `✓ ${t.name}` : t.name} variant={t.id === tab ? 'primary' : 'secondary'} onPress={() => $.state.set(PANEL_TAB, t.id)} />
+          ))}
+        </Box>
+        <Text dimColor>{isAll ? 'Вид меняется сразу везде. Режим и правила там, где не выбрано своё.' : 'Меняется только здесь, другие сессии не затронет.'}</Text>
+      </Box>
+    )
+    const rules = (
       <Box flexDirection="column" gap="md">
+        <Box flexDirection="column" gap="xs">
+          <Text weight="semibold">Когда слать пинг</Text>
+          {picker('leadMin', 'До остывания', LEADS.map(min => ({ value: String(min), name: `за ${min} мин`, ...(min === DEFAULT_PREFS.leadMin && { note: ', обычно' }) })))}
+        </Box>
+        <Box flexDirection="column" gap="xs">
+          <Text weight="semibold">Правила режима «Авто»</Text>
+          {picker('smartMin', 'Размер диалога', SMART_SIZES.map(n => ({ value: String(n), name: `от ${tokens(n)}`, ...(n === DEFAULT_PREFS.smartMin && { note: ', выгодно' }) })))}
+          {picker('smartHours', 'Когда', SMART_HOURS.map(h => ({ value: h.id, name: h.name })))}
+          {picker('smartPings', 'Ждать вас', SMART_PINGS.map(n => ({ value: String(n), name: `${span(n * pingEvery + ttlMs)}, ${pingCount(n)}` })))}
+        </Box>
+      </Box>
+    )
+
+    if (!isAll) return (
+      <Box flexDirection="column" gap="md">
+        {tabs}
         <Box flexDirection="column" gap="xs">
           <Box gap="sm" alignItems="center">
             {circle}
@@ -1056,7 +1217,7 @@ export const register: Register = (on, options) => {
 
         {s.canToggle && (
           <Box flexDirection="column" gap="xs">
-            <Text weight="semibold">Режим этого диалога</Text>
+            <Text weight="semibold">Режим этой сессии</Text>
             <Box gap="xs" flexWrap="wrap">
               {MODES.map(m => (
                 <Button
@@ -1081,50 +1242,54 @@ export const register: Register = (on, options) => {
               </Box>
             )}
             {modeText(s).map(line => <Text dimColor>{line}</Text>)}
+            <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>
+              <Text dimColor>{s.isOwnMode ? 'Выбрано для этой сессии' : 'Взято из общих настроек'}</Text>
+              {s.isOwnMode && <Button key="mode-common" label={`Как у всех: ${modeName(s.shared.smart ? 'auto' : 'off')}`} dimColor onPress={() => followAll($)} />}
+            </Box>
           </Box>
         )}
 
+        {rules}
+
+        {s.pings.length > 0 && (
+          <Box flexDirection="column">
+            <Text weight="semibold">Последние пинги</Text>
+            {s.pings.slice(-HISTORY_SHOWN).map(p => <Text dimColor tabular>{pingLine(p)}</Text>)}
+          </Box>
+        )}
+      </Box>
+    )
+
+    return (
+      <Box flexDirection="column" gap="md">
+        {tabs}
+
         <Box flexDirection="column" gap="xs">
-          <Text weight="semibold">Когда слать пинг</Text>
+          <Text weight="semibold">Режим по умолчанию</Text>
+          <Box gap="xs" flexWrap="wrap">
+            {MODES.filter(m => m.id === 'off' || m.id === 'auto').map(m => {
+              const isChosen = s.shared.smart === (m.id === 'auto')
+              return <Button key={`all-${m.id}`} label={isChosen ? `✓ ${m.name}` : m.name} variant={isChosen ? 'primary' : 'secondary'} onPress={() => setPrefs($, { smart: m.id === 'auto' })} />
+            })}
+          </Box>
+          <Text dimColor>{s.shared.smart
+            ? `Греет диалоги от ${tokens(s.shared.smartMin)}, пока вы отошли. Когда: ${hoursName(s.shared)}. Хватит на ${span(s.shared.smartPings * pingEvery + ttlMs)} после вашего сообщения.`
+            : 'Сессия греется, только если включить прогрев в ней самой.'}</Text>
+          {live.defaultOn && <Text color="warning">В настройках мода включено «Греть все новые сессии».</Text>}
           <Select
-            key="lead"
-            label="До остывания"
-            options={LEADS.map(min => ({ value: String(min), label: `за ${min} мин${min === DEFAULT_PREFS.leadMin ? ', обычно' : ''}` }))}
-            value={String(s.prefs.leadMin)}
-            onSelect={value => void setPrefs($, { leadMin: readPrefs({ leadMin: Number(value) }).leadMin })}
+            key="timerHours"
+            label="«На время» начинать с"
+            options={Array.from({ length: MAX_HOURS }, (_, i) => ({ value: String(i + 1), label: `${i + 1} ч` }))}
+            value={String(s.shared.timerHours)}
+            onSelect={value => void setPrefs($, readOwn({ timerHours: Number(value) }))}
           />
         </Box>
 
+        {rules}
+
         <Box flexDirection="column" gap="xs">
-          <Text weight="semibold">Правила режима «Авто»</Text>
-          <Select
-            key="smart-min"
-            label="Размер диалога"
-            options={SMART_SIZES.map(n => ({ value: String(n), label: `от ${tokens(n)}${n === DEFAULT_PREFS.smartMin ? ', выгодно' : ''}` }))}
-            value={String(s.prefs.smartMin)}
-            onSelect={value => void setPrefs($, { smartMin: readPrefs({ smartMin: Number(value) }).smartMin })}
-          />
-          <Select
-            key="smart-hours"
-            label="Когда"
-            options={SMART_HOURS.map(h => ({ value: h.id, label: h.name }))}
-            value={s.prefs.smartHours}
-            onSelect={value => void setPrefs($, { smartHours: readPrefs({ smartHours: value }).smartHours })}
-          />
-          <Select
-            key="smart-pings"
-            label="Ждать вас"
-            options={SMART_PINGS.map(n => ({ value: String(n), label: `${span(n * s.pingEvery + (s.ttl?.ms ?? HOUR_MS))}, ${pingCount(n)}` }))}
-            value={String(s.prefs.smartPings)}
-            onSelect={value => void setPrefs($, { smartPings: readPrefs({ smartPings: Number(value) }).smartPings })}
-          />
-          <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>
-            <Box flexDirection="column" flexShrink={1}>
-              <Text>«Авто» во всех диалогах</Text>
-              <Text dimColor size="footnote">Кроме тех, где вы выбрали режим сами</Text>
-            </Box>
-            <Button key="switch-smart" label={s.prefs.smart ? 'Вкл' : 'Выкл'} variant={s.prefs.smart ? 'primary' : 'secondary'} onPress={() => setPrefs($, { smart: !s.prefs.smart })} />
-          </Box>
+          <Button key="apply-all" label="Применить ко всем сессиям сейчас" variant="primary" onPress={() => applyToAll($)} />
+          <Text dimColor>Сбросит всё, что выбрано в отдельных сессиях, и остановит их таймеры.</Text>
         </Box>
 
         {s.totals.pings > 0 && (
@@ -1184,7 +1349,7 @@ export const register: Register = (on, options) => {
         </Box>
 
         <Box flexDirection="column" gap="xs">
-          <Text weight="semibold">Настройки</Text>
+          <Text weight="semibold">Показывать</Text>
           {toggles.map(row => (
             <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>
               <Box flexDirection="column" flexShrink={1}>
@@ -1195,13 +1360,6 @@ export const register: Register = (on, options) => {
             </Box>
           ))}
         </Box>
-
-        {s.pings.length > 0 && (
-          <Box flexDirection="column">
-            <Text weight="semibold">Последние пинги</Text>
-            {s.pings.slice(-HISTORY_SHOWN).map(p => <Text dimColor tabular>{pingLine(p)}</Text>)}
-          </Box>
-        )}
       </Box>
     )
   })

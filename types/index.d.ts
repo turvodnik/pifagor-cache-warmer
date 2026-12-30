@@ -3,7 +3,7 @@
  * length in effect when it was saved (absent before 1.0.3); `savedAt` when it was saved, which
  * ages the entry for the weekly clean-up (absent before 1.0.4). `isMuted` is 1.1.0's word for the choice "off".
  */
-export type KeepWarmSaved = { lastRequestAt: number; keepWarm: boolean; stopAt: number; ttl?: KeepWarmTtl; savedAt?: number; onSince?: number; choice?: KeepWarmChoice; isMuted?: boolean }
+export type KeepWarmSaved = { lastRequestAt: number; keepWarm: boolean; stopAt: number; ttl?: KeepWarmTtl; savedAt?: number; onSince?: number; choice?: KeepWarmChoice; own?: KeepWarmOwn; appliedAt?: number; isMuted?: boolean }
 
 /** What a session does while it is not kept warm by hand: `default` follows the person's setting for every session. */
 export type KeepWarmChoice = 'default' | 'auto' | 'off'
@@ -22,10 +22,8 @@ export type KeepWarmPrefs = {
   sideWidget: boolean
   /** How many minutes before the cache's end the ping goes out. */
   leadMin: number
-  /** The hours last picked for "for a time", 1 to 24. */
+  /** The hours "for a time" starts with, 1 to 24. */
   timerHours: number
-  /** What the line's "on" button turns on: the mode last picked. */
-  onMode: 'auto' | 'timer' | 'open'
   /** Whether sessions with no choice of their own are in the automatic mode. */
   smart: boolean
   smartHours: KeepWarmSmartHours
@@ -34,6 +32,12 @@ export type KeepWarmPrefs = {
   /** The automatic mode leaves conversations smaller than this many tokens alone. */
   smartMin: number
 }
+
+/**
+ * What one session has of its own; anything absent follows the shared settings. `onMode` is the
+ * mode last picked here, which the line's "on" button brings back.
+ */
+export type KeepWarmOwn = Partial<Pick<KeepWarmPrefs, 'leadMin' | 'timerHours' | 'smartHours' | 'smartPings' | 'smartMin'>> & { onMode?: 'auto' | 'timer' | 'open' }
 
 export type KeepWarmSmartHours = 'workdays' | 'days' | 'always'
 
@@ -72,6 +76,12 @@ declare module 'claude-code' {
       totals: KeepWarmTotals
       /** What this session does while it is not kept warm by hand. */
       choice: KeepWarmChoice
+      /** The settings this session has of its own, over the shared ones. */
+      own: KeepWarmOwn
+      /** The last "apply to every session" this session has obeyed (ms since epoch). */
+      appliedAt: number
+      /** Which half of the panel shows: this session's settings, or those shared by every session. */
+      panelTab: 'session' | 'all'
       /** Whether the settings panel is open (the small widget is not the panel). */
       panelOpen: boolean
       /** When the conversation was last really used, the mod's own pings apart (ms since epoch); 0 = not in this run. */

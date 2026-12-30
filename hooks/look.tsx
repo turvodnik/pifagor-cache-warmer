@@ -2,7 +2,7 @@
 // what a person types. The hooks module works the figures out and draws with these.
 import type { Color, Elements } from 'claude-code'
 
-import type { KeepWarmChoice, KeepWarmDesign, KeepWarmPalette, KeepWarmPrefs, KeepWarmSmartHours, KeepWarmTotals } from '../types'
+import type { KeepWarmChoice, KeepWarmDesign, KeepWarmOwn, KeepWarmPalette, KeepWarmPrefs, KeepWarmSmartHours, KeepWarmTotals } from '../types'
 
 const MIN_MS = 60_000
 const HOUR_MS = 60 * MIN_MS
@@ -15,7 +15,6 @@ export const DEFAULT_PREFS: KeepWarmPrefs = {
   sideWidget: true,
   leadMin: 8,
   timerHours: 3,
-  onMode: 'timer',
   smart: true,
   smartHours: 'workdays',
   smartPings: 2,
@@ -249,11 +248,25 @@ export function readPrefs(value: unknown): KeepWarmPrefs {
     sideWidget: typeof v.sideWidget === 'boolean' ? v.sideWidget : DEFAULT_PREFS.sideWidget,
     leadMin: LEADS.find(l => l === v.leadMin) ?? DEFAULT_PREFS.leadMin,
     timerHours: typeof v.timerHours === 'number' && Number.isFinite(v.timerHours) ? clampHours(v.timerHours) : DEFAULT_PREFS.timerHours,
-    onMode: ON_MODES.find(m => m === v.onMode) ?? DEFAULT_PREFS.onMode,
     smart: typeof v.smart === 'boolean' ? v.smart : DEFAULT_PREFS.smart,
     smartHours: SMART_HOURS.find(h => h.id === v.smartHours)?.id ?? DEFAULT_PREFS.smartHours,
     smartPings: SMART_PINGS.find(n => n === v.smartPings) ?? DEFAULT_PREFS.smartPings,
     smartMin: SMART_SIZES.find(n => n === v.smartMin) ?? DEFAULT_PREFS.smartMin,
+  }
+}
+
+/** The session's own settings out of the store or a list in the panel: only what is set and makes sense. */
+export function readOwn(value: unknown): KeepWarmOwn {
+  const v = (typeof value === 'object' && value !== null ? value : {}) as Partial<Record<keyof KeepWarmOwn, unknown>>
+  const known = readPrefs(v)
+  const onMode = ON_MODES.find(m => m === v.onMode)
+  return {
+    ...(known.leadMin === v.leadMin && { leadMin: known.leadMin }),
+    ...(known.timerHours === v.timerHours && { timerHours: known.timerHours }),
+    ...(known.smartHours === v.smartHours && { smartHours: known.smartHours }),
+    ...(known.smartPings === v.smartPings && { smartPings: known.smartPings }),
+    ...(known.smartMin === v.smartMin && { smartMin: known.smartMin }),
+    ...(onMode && { onMode }),
   }
 }
 
@@ -268,11 +281,15 @@ const OPEN_WORDS = ['без срока', 'всегда']
 const OFF_WORDS = ['off', 'выкл', 'выключи', 'выключить', 'стоп', 'stop']
 const STATUS_WORDS = ['', 'status', 'статус']
 const SMART_WORDS = ['auto', 'авто', 'умный']
+const COMMON_WORDS = ['как у всех', 'общие', 'common']
+const APPLY_WORDS = ['применить всем', 'применить ко всем', 'apply all']
+// Before "авто" or "выкл": the shared setting, not this session's.
+const ALL = /^(?:для всех|всем|все|all)\s+/
 const PANEL_WORDS = ['settings', 'настройки', 'панель']
 const DURATION = /^(\d+(?:[.,]\d+)?)\s*(h|ч|час|часа|часов|m|min|м|мин)$/
 const UNTIL = /^(?:until|до)\s+(\d{1,2}):(\d{2})$/
 
-export type Asked = { kind: 'status' | 'off' | 'smart' | 'panel' | 'unknown' } | { kind: 'on'; stopAt: number }
+export type Asked = { kind: 'status' | 'off' | 'smart' | 'common' | 'all-off' | 'all-smart' | 'apply' | 'panel' | 'unknown' } | { kind: 'on'; stopAt: number }
 
 /** "/keepwarm вкл 3ч", "/keepwarm до 18:00", "/keepwarm выкл", in Russian or English. `stopAt` 0 = no stop time. */
 export function readCommand(args: string, now: number): Asked {
@@ -281,6 +298,12 @@ export function readCommand(args: string, now: number): Asked {
   if (OFF_WORDS.includes(words)) return { kind: 'off' }
   if (OPEN_WORDS.includes(words)) return { kind: 'on', stopAt: 0 }
   if (SMART_WORDS.includes(words)) return { kind: 'smart' }
+  if (COMMON_WORDS.includes(words)) return { kind: 'common' }
+  if (APPLY_WORDS.includes(words)) return { kind: 'apply' }
+  if (ALL.test(words)) {
+    const forAll = words.replace(ALL, '')
+    return { kind: OFF_WORDS.includes(forAll) ? 'all-off' : SMART_WORDS.includes(forAll) ? 'all-smart' : 'unknown' }
+  }
   if (PANEL_WORDS.includes(words)) return { kind: 'panel' }
   const [first = '', ...others] = words.split(/\s+/)
   const when = ON_WORDS.includes(first) ? others.join(' ') : words
