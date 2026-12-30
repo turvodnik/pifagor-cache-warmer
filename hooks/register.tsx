@@ -54,6 +54,13 @@ const SETTINGS_COLUMNS = 56
 const SCALE_COLUMNS = 40
 // Space between the details, in the surface's own units (columns on the terminal).
 const DETAIL_GAP = 2
+// The line is kept tight: the space between its parts, and between the circle and the scale in the app,
+// where a gap may be less than a character.
+const LINE_GAP = 1
+const DOT_GAP = 0.4
+// The settings button of the line is an icon, to save room. U+FE0E keeps the gear from turning into an emoji.
+const GEAR = '⚙\uFE0E'
+const CROSS = '✕'
 // The settings panel.
 const PANE = 'keepwarm'
 // The small form in the desktop app's side column is a pane of its own: under one id the panel took its
@@ -62,9 +69,10 @@ const WIDGET = 'keepwarm-widget'
 const PANE_TITLE = 'Пифагор Кэш Вармер'
 const PANE_COLUMNS = 50
 const PANE_ROWS = 28
-// While keep-warm is on, by hand or automatic, the session's title in the app's list starts with a mark
-// that shows how much of the cache's life is left (`titleMarkOf`). The app asks before changing a title
-// you typed yourself; titles it generated change without asking.
+// The session's title in the app's list starts with a mark that shows how much of the cache's life is
+// left (`titleMarkOf`), whether or not keep-warm is on. The app asks before changing a title you typed
+// yourself, so such a title gets the mark only when you switch keep-warm on by hand; titles the app
+// generated change without asking.
 // The userConfig key in plugin.json that switches the title mark off.
 const TITLE_MARK_OPTION = 'title_mark'
 // The userConfig key in plugin.json that turns keep-warm on in every new session.
@@ -407,7 +415,7 @@ async function startOver($: EngineInterface) {
 // the mark). Outside the desktop app there are no session tools and nothing is marked.
 async function syncTitle($: EngineInterface, isForced = true) {
   const s = await snapshot($)
-  const isMarked = live.titleMark && s.mode !== 'off' && !(s.ttl && s.ttl.ms < KEEP_WARM_MIN_TTL_MS)
+  const isMarked = live.titleMark && !(s.ttl && s.ttl.ms < KEEP_WARM_MIN_TTL_MS)
   // Until the first answer the app may still be naming the session, and a reopened one keeps its mark.
   if (isMarked && (s.last === 0 || (!s.isOn && s.smart === 'start'))) return
   const mark = isMarked ? titleMarkOf(s.prefs, s.mood, s.share, s.isGuarded) : ''
@@ -420,14 +428,13 @@ async function syncTitle($: EngineInterface, isForced = true) {
     if (!match) note = mark && `Приложение не назвало сессию${found.deny ? `: ${found.deny}` : '.'}`
     else {
       const title: string = JSON.parse(`"${match[1]}"`)
-      const wanted = mark + title.replace(TITLE_MARKS, '')
-      // A typed title raises the app's question at each change: it gets one mark, when the person switches
-      // keep-warm on by hand, and that mark then stays as it is until keep-warm is off.
-      const isTyped = mark !== '' && !FREE_TITLE.test(found.text ?? '')
-      if (isTyped && TITLE_MARKS.test(title)) return
-      if (title !== wanted && isTyped && !s.isOn) note = 'Это название набрали вы, «Авто» его не меняет.'
-      else if (title !== wanted && live.titleRefused) return
-      else if (title !== wanted) {
+      // A typed title gets one mark, which then stays as it is until keep-warm is off: each change is a question.
+      const isTyped = !FREE_TITLE.test(found.text ?? '')
+      if (isTyped && s.isOn && mark && TITLE_MARKS.test(title)) return
+      const wanted = (isTyped && !s.isOn ? '' : mark) + title.replace(TITLE_MARKS, '')
+      if (isTyped && !s.isOn && mark) note = 'Это название набрали вы. Мод ставит метку, только когда вы сами включаете прогрев.'
+      if (title !== wanted && live.titleRefused) return
+      if (title !== wanted) {
         const renamed = await $.tool.call({ tool: SET_TITLE_TOOL, session_id: 'self', title: wanted })
         live.titleRefused = Boolean(renamed.deny)
         if (renamed.deny) note = `Приложение не дало переименовать: ${renamed.deny}`
@@ -1116,10 +1123,9 @@ export const register: Register = (on, options) => {
     const cells = columns < SCALE_COLUMNS ? 0 : columns < NARROW_COLUMNS ? NARROW_CELLS : LINE_CELLS
     const hasSettings = columns >= SETTINGS_COLUMNS
     const toggle = s.mode === 'off' ? 'Включить' : 'Выключить'
-    const settings = s.isPanelOpen ? 'Закрыть' : 'Настройки'
-    const buttons = [...(s.canToggle ? [toggle] : []), ...(hasSettings ? [settings] : [])]
+    const buttons = [...(s.canToggle ? [toggle] : []), ...(hasSettings ? [CROSS] : [])]
     const { time: hasTime, details: hasNotes } = s.prefs
-    const fixed = 1 + DETAIL_GAP + scaleCells(s.prefs.design, cells) + DETAIL_GAP + (hasTime ? s.main.length + s.until.length : 0)
+    const fixed = 2 + scaleCells(s.prefs.design, cells) + LINE_GAP + (hasTime ? s.main.length + s.until.length : 0)
     const room = columns - fixed - buttons.reduce((n, label) => n + label.length + 5, 0)
     // The percentages leave room for the mode and the first thing that needs the person's eye.
     const parts = shareTexts(s.lastUsage, s.prefs.shares)
@@ -1128,10 +1134,12 @@ export const register: Register = (on, options) => {
     const status = hasNotes ? notes.shift() : undefined
 
     return (
-      <Box alignItems="center" flexWrap="nowrap" columnGap={DETAIL_GAP}>
-        <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" flexWrap="nowrap" alignItems="center" columnGap={DETAIL_GAP}>
-          <Box flexShrink={0}>{s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>}</Box>
-          {cells > 0 && s.prefs.design !== 'mini' && scale({ Box, Text }, { design: s.prefs.design, share: s.share, color: s.color, cells, isTerminal })}
+      <Box alignItems="center" flexWrap="nowrap" columnGap={LINE_GAP}>
+        <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" flexWrap="nowrap" alignItems="center" columnGap={LINE_GAP}>
+          <Box flexShrink={0} alignItems="center" columnGap={isTerminal ? LINE_GAP : DOT_GAP}>
+            {s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>}
+            {cells > 0 && s.prefs.design !== 'mini' && scale({ Box, Text }, { design: s.prefs.design, share: s.share, color: s.color, cells, isTerminal })}
+          </Box>
           {hasTime && (
             <Box flexShrink={0}>
               <Text bold tabular>{s.main}</Text>
@@ -1152,7 +1160,11 @@ export const register: Register = (on, options) => {
         </Box>
         <Box flexShrink={0} gap="xs">
           {s.canToggle && <Button key="toggle" label={toggle} onPress={() => (s.mode === 'off' ? switchOn($) : chooseMode($, 'off'))} />}
-          {hasSettings && <Button key="settings" label={settings} dimColor onPress={() => togglePanel($)} />}
+          {hasSettings && (
+            <Button key="settings" label={s.isPanelOpen ? 'Закрыть настройки' : 'Настройки'} plain dimColor onPress={() => togglePanel($)}>
+              {s.isPanelOpen ? CROSS : GEAR}
+            </Button>
+          )}
         </Box>
       </Box>
     )
@@ -1207,7 +1219,7 @@ export const register: Register = (on, options) => {
     ]
     const toggles = [
       { key: 'widget', name: 'Виджет сбоку', hint: 'В правой колонке приложения', isOn: s.prefs.sideWidget, flip: () => setWidget($, !s.prefs.sideWidget) },
-      { key: 'title', name: 'Метка в списке сессий', hint: titleNote && !isTerminal ? titleNote : 'Сколько осталось кэшу, пока прогрев включён', isOn: hasTitleMark, flip: () => setTitleMark($, !hasTitleMark) },
+      { key: 'title', name: 'Метка в списке сессий', hint: titleNote && !isTerminal ? titleNote : 'Сколько осталось кэшу', isOn: hasTitleMark, flip: () => setTitleMark($, !hasTitleMark) },
     ]
     const switchRow = (row: (typeof toggles)[number]) => (
       <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>

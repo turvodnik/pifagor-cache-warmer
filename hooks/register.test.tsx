@@ -168,7 +168,8 @@ test('умный режим шлёт два пинга за перерыв и с
   expect(await shown(ui)).toContain('1, сбережено 760 тыс.')
   expect(await shown(ui)).toContain('+680 тыс.')
   await ui.unmount()
-  await clock.advance(10 * HOUR)
+  // A third ping would come within three hours.
+  await clock.advance(4 * HOUR)
   expect(seen.forks).toBe(4)
   expect(seen.prompts).toBe(0)
 })
@@ -422,7 +423,7 @@ test('метка повторяет остаток кэша: точкой, ст�
   expect(titleMarkOf(DEFAULT_PREFS, 'none', 0, false)).toBe('')
 })
 
-test('метка стоит, пока прогрев включён, и меняется вместе с кэшем', async ($, on) => {
+test('метка меняется вместе с кэшем и стоит, пока её не выключат', async ($, on) => {
   const { clock, seen } = world(on, TUESDAY_NOON)
   // Left by 1.4.0.
   seen.title = '◕ Диалог'
@@ -448,6 +449,10 @@ test('метка стоит, пока прогрев включён, и меня
   await clock.advance(4 * HOUR)
   expect(seen.title).toBe('⚪ Диалог')
   await command($, 'выкл')
+  await talk($, 't2')
+  await clock.advance(MIN)
+  expect(seen.title).toBe('🟠 Диалог')
+  await ui.press({ key: 'switch-title' })
   expect(seen.title).toBe('Диалог')
   await ui.unmount()
 })
@@ -487,12 +492,12 @@ test('виджет живёт отдельно от панели, закрыты
   const label = async () => (await band.find({ key: 'settings' }))?.text
   await band.press({ key: 'settings' })
   expect([...panes.keys()]).toEqual(['keepwarm-widget', 'keepwarm'])
-  expect(await label()).toContain('Закрыть')
+  expect(await label()).toContain('✕')
   await band.press({ key: 'settings' })
   await $.session.attach({ surface: 'desktop', clientId: 'c1' })
   await clock.advance(MIN)
   expect([...panes.keys()]).toEqual(['keepwarm-widget'])
-  expect(await label()).toContain('Настройки')
+  expect(await label()).toContain('⚙')
   await band.unmount()
 
   const ui = await $.ui.mount({ ...PANEL, surface: 'desktop' })
@@ -524,6 +529,7 @@ test('строка: время, пояснение и проценты вклю�
     expect(await shown(band)).toContain('40 мин')
     expect(await shown(band)).toContain('кэш 100%')
     expect(await shown(band)).toContain('прогрев выключен')
+    expect(seen.title).toBe('⣷ Диалог')
     const ui = await $.ui.mount({ ...PANEL, surface })
     await ui.press({ key: 'tab-look' })
     await ui.press({ key: 'share-written' })
