@@ -1,8 +1,8 @@
 {
   "name": "cache-keep-warm",
   "displayName": "Cache Keep-Warm",
-  "version": "1.0.13",
-  "description": "Shows how long your session's prompt cache stays warm, and can keep it warm in the background while you are away",
+  "version": "1.0.13-ru.1",
+  "description": "Показывает, сколько ещё проживёт кеш сессии, и греет его в фоне, пока вас нет. Русская версия с панелью настроек",
   "author": {
     "name": "AndreiC81",
     "url": "https://github.com/andreichiritescu"
@@ -10,7 +10,13 @@
   "homepage": "https://github.com/andreichiritescu/claude-code-cache-keep-warm",
   "repository": "https://github.com/andreichiritescu/claude-code-cache-keep-warm",
   "license": "MIT",
-  "keywords": ["prompt-cache", "cache", "keep-warm", "countdown", "mod"],
+  "keywords": [
+    "prompt-cache",
+    "cache",
+    "keep-warm",
+    "countdown",
+    "mod"
+  ],
   "icon": "./docs/images/icon.png",
   "documentationUrl": "https://github.com/andreichiritescu/claude-code-cache-keep-warm#readme",
   "supportUrl": "https://github.com/andreichiritescu/claude-code-cache-keep-warm/issues",
@@ -20,14 +26,14 @@
   "userConfig": {
     "title_mark": {
       "type": "boolean",
-      "title": "Mark the session title",
-      "description": "While keep-warm is on, put a green dot in front of the session's title in the desktop app's session list",
+      "title": "Метка в списке сессий",
+      "description": "Пока прогрев включён, перед названием сессии в приложении стоит зелёный кружок",
       "default": true
     },
     "default_on": {
       "type": "boolean",
-      "title": "On in new sessions",
-      "description": "Turn keep-warm on in every new session, as if you ran /keepwarm on. Each session still stops by itself after 20 pings in a row",
+      "title": "Греть все новые сессии",
+      "description": "Включать прогрев в каждой новой сессии. Сессия сама остановится после 20 пингов подряд",
       "default": false
     }
   }

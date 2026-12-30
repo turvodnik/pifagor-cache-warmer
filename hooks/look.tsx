@@ -1,0 +1,259 @@
+// Everything the mod shows, with no `$` in it: wording, colours, scale designs, and the reading of
+// what a person types. The hooks module works the figures out and draws with these.
+import type { Color, Elements } from 'claude-code'
+
+import type { KeepWarmDesign, KeepWarmPalette, KeepWarmPrefs, KeepWarmSmartHours, KeepWarmTotals } from '../types'
+
+const MIN_MS = 60_000
+const HOUR_MS = 60 * MIN_MS
+const DAY_MS = 24 * HOUR_MS
+
+export const DEFAULT_PREFS: KeepWarmPrefs = {
+  design: 'blocks',
+  palette: 'traffic',
+  details: true,
+  sideWidget: true,
+  smart: true,
+  smartHours: 'workdays',
+  smartPings: 2,
+}
+
+// The smart mode's defaults come from measuring real sessions (60 days, December 2026): away for
+// under three hours is common by day and rare in the evening and at night, a third ping already
+// costs more than it saves, and below this size a re-write is too cheap to be worth a ping.
+export const SMART_MIN_TOKENS = 200_000
+const DAY_START = 8
+const DAY_END = 20
+
+export const SMART_HOURS: readonly { id: KeepWarmSmartHours; name: string }[] = [
+  { id: 'workdays', name: 'Будни с 8 до 20' },
+  { id: 'days', name: 'Каждый день с 8 до 20' },
+  { id: 'always', name: 'Круглосуточно' },
+]
+
+/** How long an absence each number of pings covers: a ping every 52 minutes, then the cache's own hour. */
+export const PING_LIMITS: readonly { pings: KeepWarmPrefs['smartPings']; name: string }[] = [
+  { pings: 1, name: 'до 1 ч 50 мин' },
+  { pings: 2, name: 'до 2 ч 40 мин' },
+  { pings: 3, name: 'до 3 ч 30 мин' },
+]
+
+/** Whether the smart mode keeps this session warm now, or why not. */
+export type Smart = 'off' | 'muted' | 'start' | 'short' | 'hours' | 'spent' | 'ready'
+
+export const SMART_NAME: Record<Smart, string> = {
+  off: 'выключен',
+  muted: 'выключен',
+  start: 'авто, после ответа Claude',
+  short: 'авто, диалог короткий',
+  hours: 'авто, сейчас не греет',
+  spent: 'авто, перерыв затянулся',
+  ready: 'авто, греет',
+}
+
+export function smartOf(
+  prefs: KeepWarmPrefs,
+  s: { isMuted: boolean; lastUse: number; contextTokens: number; isNextVisible: boolean; now: number; pingEvery: number },
+): Smart {
+  if (!prefs.smart) return 'off'
+  if (s.isMuted) return 'muted'
+  if (s.lastUse === 0 || s.isNextVisible) return 'start'
+  if (s.contextTokens < SMART_MIN_TOKENS) return 'short'
+  // The hour the person left counts, not the ping's: leaving at 19:30 is still a daytime break.
+  const left = new Date(s.lastUse)
+  const isDaytime = left.getHours() >= DAY_START && left.getHours() < DAY_END
+  const isWorkday = left.getDay() >= 1 && left.getDay() <= 5
+  if (prefs.smartHours !== 'always' && !isDaytime) return 'hours'
+  if (prefs.smartHours === 'workdays' && !isWorkday) return 'hours'
+  // Half an interval of slack: a ping goes out some checks late, never half an interval late.
+  return s.now - s.lastUse > (prefs.smartPings + 0.5) * s.pingEvery ? 'spent' : 'ready'
+}
+
+export const DESIGNS: readonly { id: KeepWarmDesign; name: string }[] = [
+  { id: 'blocks', name: 'Блоки' },
+  { id: 'line', name: 'Полоса' },
+  { id: 'dots', name: 'Точки' },
+  { id: 'mini', name: 'Минимум' },
+]
+
+export const PALETTES: readonly { id: KeepWarmPalette; name: string; hint: string }[] = [
+  { id: 'traffic', name: 'Светофор', hint: 'зелёный, жёлтый, красный' },
+  { id: 'heat', name: 'Тепло', hint: 'от оранжевого к синему' },
+  { id: 'calm', name: 'Спокойная', hint: 'зелёный, только когда греем' },
+]
+
+/** How the cache is doing: `warm` and `cooling` by what is left, `urgent` when it is about to be lost. */
+export type Mood = 'none' | 'warm' | 'cooling' | 'urgent' | 'cold'
+
+const COOLING_SHARE = 0.5
+const URGENT_SHARE = 0.2
+
+/**
+ * While keep-warm is on and able to ping, the last minutes are the wait for the ping, not a
+ * danger: the scale then stops at "cooling" and never turns to the alarm colour.
+ */
+export function moodOf(hasCache: boolean, share: number, isGuarded: boolean): Mood {
+  if (!hasCache) return 'none'
+  if (share <= 0) return 'cold'
+  if (share > COOLING_SHARE) return 'warm'
+  return share > URGENT_SHARE || isGuarded ? 'cooling' : 'urgent'
+}
+
+export const MOOD_TITLE: Record<Mood, string> = {
+  none: 'Кеша пока нет',
+  warm: 'Кеш горячий',
+  cooling: 'Кеш остывает',
+  urgent: 'Кеш вот-вот остынет',
+  cold: 'Кеш остыл',
+}
+
+const TRAFFIC: Record<Mood, Color | undefined> = { none: undefined, warm: 'success', cooling: 'warning', urgent: 'error', cold: undefined }
+const HEAT: Record<Mood, Color | undefined> = { none: undefined, warm: '#ee6c35', cooling: '#dda02b', urgent: '#4a9fd8', cold: '#6485b0' }
+
+/** The scale's colour; undefined is the surface's own dim grey. */
+export function colorOf(palette: KeepWarmPalette, mood: Mood, isGuarded: boolean): Color | undefined {
+  if (palette === 'heat') return HEAT[mood]
+  if (palette === 'traffic') return TRAFFIC[mood]
+  return isGuarded && mood !== 'none' && mood !== 'cold' ? 'success' : undefined
+}
+
+// The circle empties with the cache's life, a quarter at a time; hollow once cold. The full one is
+// the "medium black circle" in text style: the plain one is drawn smaller in the desktop app's font.
+const CIRCLE_BY_QUARTER = ['◔', '◑', '◕', '⚫︎']
+const CIRCLE_COLD = '○'
+
+export function circleOf(share: number) {
+  if (share <= 0) return CIRCLE_COLD
+  const quarters = CIRCLE_BY_QUARTER.length
+  return CIRCLE_BY_QUARTER[Math.min(quarters, Math.max(1, Math.ceil(share * quarters))) - 1] ?? CIRCLE_COLD
+}
+
+const GLYPHS: Record<'blocks' | 'line' | 'dots', readonly [string, string]> = {
+  blocks: ['▰', '▱'],
+  line: ['━', '─'],
+  dots: ['●', '○'],
+}
+
+type Draw = Pick<Elements['desktop'], 'Box' | 'Text'>
+
+/** The scale in the chosen design. `line` is a real bar where the surface draws one, characters on the terminal. */
+export function scale(
+  { Box, Text }: Draw,
+  look: { design: KeepWarmDesign; share: number; color: Color | undefined; cells: number; isTerminal: boolean },
+) {
+  const { design, share, color, cells, isTerminal } = look
+  const part = Math.min(1, Math.max(0, share))
+  if (design === 'mini') return <Box />
+  if (design === 'line' && !isTerminal) {
+    return (
+      <Box width={cells} height={0.3} flexShrink={0} backgroundColor="promptBorder">
+        <Box width={`${Math.round(part * 100)}%`} height={0.3} backgroundColor={color ?? 'inactive'} />
+      </Box>
+    )
+  }
+  const [full, empty] = GLYPHS[design]
+  const filled = part > 0 ? Math.max(1, Math.ceil(part * cells)) : 0
+  return (
+    <Box flexShrink={0}>
+      {color ? <Text color={color}>{full.repeat(filled)}</Text> : <Text dimColor>{full.repeat(filled)}</Text>}
+      <Text dimColor>{empty.repeat(cells - filled)}</Text>
+    </Box>
+  )
+}
+
+/** Cells the scale takes in the line, so the details can be fitted beside it. */
+export function scaleCells(design: KeepWarmDesign, cells: number) {
+  return design === 'mini' ? 0 : cells
+}
+
+export function clockTime(ms: number) {
+  const d = new Date(ms)
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+}
+
+/** "меньше минуты", "47 мин", "1 ч 20 мин", "2 д 3 ч". */
+export function span(ms: number) {
+  if (ms < MIN_MS) return 'меньше минуты'
+  const minutes = Math.floor((ms % HOUR_MS) / MIN_MS)
+  const hours = Math.floor((ms % DAY_MS) / HOUR_MS)
+  const days = Math.floor(ms / DAY_MS)
+  if (days > 0) return hours > 0 ? `${days} д ${hours} ч` : `${days} д`
+  if (hours > 0) return minutes > 0 ? `${hours} ч ${minutes} мин` : `${hours} ч`
+  return `${minutes} мин`
+}
+
+export function tokens(n: number) {
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1).replace('.', ',')} млн` : `${Math.round(n / 1000)} тыс.`
+}
+
+/** 1 пинг, 2 пинга, 5 пингов. */
+export function pingCount(n: number) {
+  const tens = n % 100
+  const ones = n % 10
+  if (ones === 1 && tens !== 11) return `${n} пинг`
+  return ones >= 2 && ones <= 4 && (tens < 12 || tens > 14) ? `${n} пинга` : `${n} пингов`
+}
+
+/** The details that fit in `room` cells, in order, each with the " · " before it; the first that does not fit ends the row. */
+export function fit(parts: readonly string[], room: number) {
+  const shown: string[] = []
+  let left = room
+  for (const part of parts) {
+    left -= part.length + 5
+    if (left < 0) break
+    shown.push(part)
+  }
+  return shown
+}
+
+/** What the store held, whatever an earlier version wrote there. */
+export function readPrefs(value: unknown): KeepWarmPrefs {
+  const v = (typeof value === 'object' && value !== null ? value : {}) as Partial<Record<keyof KeepWarmPrefs, unknown>>
+  return {
+    design: DESIGNS.find(d => d.id === v.design)?.id ?? DEFAULT_PREFS.design,
+    palette: PALETTES.find(p => p.id === v.palette)?.id ?? DEFAULT_PREFS.palette,
+    details: typeof v.details === 'boolean' ? v.details : DEFAULT_PREFS.details,
+    sideWidget: typeof v.sideWidget === 'boolean' ? v.sideWidget : DEFAULT_PREFS.sideWidget,
+    smart: typeof v.smart === 'boolean' ? v.smart : DEFAULT_PREFS.smart,
+    smartHours: SMART_HOURS.find(h => h.id === v.smartHours)?.id ?? DEFAULT_PREFS.smartHours,
+    smartPings: PING_LIMITS.find(l => l.pings === v.smartPings)?.pings ?? DEFAULT_PREFS.smartPings,
+  }
+}
+
+export function readTotals(value: unknown): KeepWarmTotals {
+  const v = (typeof value === 'object' && value !== null ? value : {}) as Partial<Record<keyof KeepWarmTotals, unknown>>
+  const count = (n: unknown) => (typeof n === 'number' && Number.isFinite(n) ? n : 0)
+  return { since: count(v.since), pings: count(v.pings), spent: count(v.spent), returns: count(v.returns), saved: count(v.saved) }
+}
+
+const ON_WORDS = ['on', 'вкл', 'включи', 'включить', 'греть', 'грей']
+const OFF_WORDS = ['off', 'выкл', 'выключи', 'выключить', 'стоп', 'stop']
+const STATUS_WORDS = ['', 'status', 'статус']
+const SMART_WORDS = ['auto', 'авто', 'умный']
+const PANEL_WORDS = ['settings', 'настройки', 'панель']
+const DURATION = /^(\d+(?:[.,]\d+)?)\s*(h|ч|час|часа|часов|m|min|м|мин)$/
+const UNTIL = /^(?:until|до)\s+(\d{1,2}):(\d{2})$/
+
+export type Asked = { kind: 'status' | 'off' | 'smart' | 'panel' | 'unknown' } | { kind: 'on'; stopAt: number }
+
+/** "/keepwarm вкл 3ч", "/keepwarm до 18:00", "/keepwarm выкл", in Russian or English. `stopAt` 0 = no stop time. */
+export function readCommand(args: string, now: number): Asked {
+  const words = args.trim().toLowerCase()
+  if (STATUS_WORDS.includes(words)) return { kind: 'status' }
+  if (OFF_WORDS.includes(words)) return { kind: 'off' }
+  if (SMART_WORDS.includes(words)) return { kind: 'smart' }
+  if (PANEL_WORDS.includes(words)) return { kind: 'panel' }
+  const [first = '', ...others] = words.split(/\s+/)
+  const when = ON_WORDS.includes(first) ? others.join(' ') : words
+  if (when === '') return { kind: 'on', stopAt: 0 }
+  const duration = DURATION.exec(when)
+  if (duration) {
+    const unit = /^(h|ч)/.test(duration[2] ?? '') ? HOUR_MS : MIN_MS
+    return { kind: 'on', stopAt: now + Number((duration[1] ?? '').replace(',', '.')) * unit }
+  }
+  const until = UNTIL.exec(when)
+  if (!until || Number(until[1]) > 23 || Number(until[2]) > 59) return { kind: 'unknown' }
+  const at = new Date(now)
+  at.setHours(Number(until[1]), Number(until[2]), 0, 0)
+  return { kind: 'on', stopAt: at.getTime() > now ? at.getTime() : at.getTime() + DAY_MS }
+}

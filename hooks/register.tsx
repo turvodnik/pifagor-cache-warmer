@@ -1,6 +1,7 @@
 import type { EngineInterface, ModelUsage, Register, SessionUsage } from 'claude-code'
 
-import type { KeepWarmPing, KeepWarmSaved, KeepWarmTtl } from '../types'
+import type { KeepWarmPing, KeepWarmPrefs, KeepWarmSaved, KeepWarmTotals, KeepWarmTtl } from '../types'
+import { circleOf, clockTime, colorOf, DEFAULT_PREFS, DESIGNS, fit, MOOD_TITLE, moodOf, PALETTES, pingCount, PING_LIMITS, readCommand, readPrefs, readTotals, scale, scaleCells, SMART_HOURS, SMART_MIN_TOKENS, SMART_NAME, smartOf, span, tokens } from './look'
 
 const HOUR_MS = 60 * 60_000
 const FIVE_MIN_MS = 5 * 60_000
@@ -37,18 +38,23 @@ const EVIDENCE_GAP_MS = FIVE_MIN_MS + 30_000
 const RESUME_MARGIN_MS = 3 * 60_000
 // With keep-warm off, the band names what is at stake once this little time is left.
 const EXPIRING_MS = 10 * 60_000
-// Blocks that empty over the cache's life: filled blocks green while keep-warm is on (grey
-// otherwise), outlined blocks for the time already gone.
-const BAR_CELLS = 10
-const BAR_FULL = '▰'
-const BAR_EMPTY = '▱'
+// The scale's length in the line, on a narrow terminal, in the panel and in its little samples.
+const LINE_CELLS = 10
+const NARROW_CELLS = 6
+const PANEL_CELLS = 20
+const SAMPLE_CELLS = 6
+const SAMPLE_SHARE = 0.65
+// Below these widths the line drops the scale, then the settings button (the command still opens it).
+const NARROW_COLUMNS = 80
+const SETTINGS_COLUMNS = 56
+const SCALE_COLUMNS = 40
 // Space between the details, in the surface's own units (columns on the terminal).
 const DETAIL_GAP = 2
-// The circle in front empties with the cache's life, a quarter at a time; hollow once cold.
-// The full one is the "medium black circle" in text style: the plain ● is drawn smaller than
-// the quarter circles in the desktop app's font (picked by the user from a test row).
-const CIRCLE_BY_QUARTER = ['◔', '◑', '◕', '⚫︎']
-const CIRCLE_COLD = '○'
+// The settings panel, and its small form in the desktop app's side column: one pane, two seats.
+const PANE = 'keepwarm'
+const PANE_TITLE = 'Прогрев кеша'
+const PANE_COLUMNS = 50
+const PANE_ROWS = 28
 // While keep-warm is on, the session's title in the app's list starts with this mark. The app
 // asks before changing a title you typed yourself; titles it generated change without asking.
 const TITLE_MARK = '🟢 '
@@ -61,6 +67,17 @@ const GET_SESSION_TOOL = 'mcp__ccd_session_mgmt__get_session'
 const SET_TITLE_TOOL = 'mcp__ccd_session_mgmt__set_session_title'
 const TITLE_FIELD = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/
 const HISTORY_SHOWN = 5
+// The look, shared by every session on this computer.
+const PREFS_KEY = 'prefs'
+// What the pings cost and saved, summed over every session, in input tokens at the API's price
+// ratios: reading the cache costs a tenth of an input token, writing it for an hour costs two.
+const TOTALS_KEY = 'totals'
+const READ_PRICE = 0.1
+const WRITE_PRICE = 2
+const STORE_TRIES = 5
+// What the switch in the line does: long enough for a meeting or lunch, and it never runs all night.
+const QUICK_MS = 3 * HOUR_MS
+const QUICK_LABEL = 'Греть 3 ч'
 const PING_TEXT = 'Keep-warm ping. Reply with just "ok".'
 const COMMAND = 'keepwarm'
 const STORE_PREFIX = 'session:'
@@ -76,14 +93,12 @@ const PLAN_LIMIT_PERCENT = 100
 // in a row without them mean an API key (one empty look labelled a subscription "API key").
 const API_AFTER_ANSWERS = 3
 const TTL_VALUE = /^(\d+)\s*(s|m|h)$/
-const DURATION = /^(\d+(?:\.\d+)?)\s*(h|m|min)$/
-const UNTIL = /^until\s+(\d{1,2}):(\d{2})$/
-const WAITS_TEXT = 'keep-warm starts after your next message'
+const WAITS_TEXT = 'начнём греть после вашего сообщения'
 // After an app restart Claude Code can repeat (fork) a conversation only once it has answered in
 // this run. Until then the ping is a real message instead: it shows in the chat, Claude answers
 // "ok", and from then on the pings are invisible again. Same window, so never on a cold cache.
-const VISIBLE_PING_TEXT = 'Keep-warm ping from the Cache Keep-Warm mod. Reply with exactly "ok" and nothing else. Use no tools.'
-const SHOWS_IN_CHAT = ' (shows in chat)'
+const VISIBLE_PING_TEXT = 'Пинг мода Cache Keep-Warm, чтобы кеш не остыл. Ответь ровно "ок" и ничего больше. Инструменты не используй.'
+const SHOWS_IN_CHAT = ' (будет виден в чате)'
 // The visible ping is a real turn, and after a restart Claude Code re-sends the project's
 // instruction files (CLAUDE.md, the files it imports, MEMORY.md) with it: 130k tokens in a big
 // project. If the conversation, those files and this much room for the ping and its reply do not
@@ -93,11 +108,18 @@ const SHOWS_IN_CHAT = ' (shows in chat)'
 const VISIBLE_PING_ROOM = 30_000
 // Only where Claude Code gives no breakdown of the window: wait above this share of it.
 const VISIBLE_PING_MAX_FILL = 0.75
-const NEARLY_FULL_TEXT = 'conversation nearly full: keep-warm waits for you'
+const NEARLY_FULL_TEXT = 'диалог почти заполнен: ждём ваше сообщение'
 
 const LAST = { plugin: 'cache-keep-warm', key: 'lastRequestAt' } as const
 const KEEP_WARM = { plugin: 'cache-keep-warm', key: 'keepWarm' } as const
 const STOP_AT = { plugin: 'cache-keep-warm', key: 'stopAt' } as const
+const ON_SINCE = { plugin: 'cache-keep-warm', key: 'onSince' } as const
+const PREFS = { plugin: 'cache-keep-warm', key: 'prefs' } as const
+const TITLE_MARKED = { plugin: 'cache-keep-warm', key: 'titleMark' } as const
+const TOTALS = { plugin: 'cache-keep-warm', key: 'totals' } as const
+const MUTED = { plugin: 'cache-keep-warm', key: 'isMuted' } as const
+const LAST_USE = { plugin: 'cache-keep-warm', key: 'lastUse' } as const
+const WIDGET_CLOSED = { plugin: 'cache-keep-warm', key: 'widgetClosed' } as const
 const NOW = { plugin: 'cache-keep-warm', key: 'now' } as const
 const PINGS = { plugin: 'cache-keep-warm', key: 'pings' } as const
 const TTL = { plugin: 'cache-keep-warm', key: 'ttl' } as const
@@ -122,6 +144,8 @@ const NEARLY_FULL = { plugin: 'cache-keep-warm', key: 'nearlyFull' } as const
 // `answersWithoutPlan`: answers since the plan's windows were last seen.
 // `roomChecked`: whether this process has worked out if the visible ping fits.
 // `isFirstRequest`: the first request after a start says nothing about the cache's length.
+// `titleRefused`: the app or the person turned the last rename down: not asked again until the next switch.
+// `seat`: where the panel was drawn last ('' = closed), as the surface named it.
 const live: {
   storeKey: string
   pingPendingUntil: number
@@ -137,6 +161,8 @@ const live: {
   pingTurnId: string
   answersWithoutPlan: number
   roomChecked: boolean
+  titleRefused: boolean
+  seat: string
 } = {
   storeKey: '',
   pingPendingUntil: 0,
@@ -152,27 +178,12 @@ const live: {
   pingTurnId: '',
   answersWithoutPlan: 0,
   roomChecked: false,
-}
-
-function minutes(ms: number) {
-  return Math.max(0, Math.floor(ms / 60_000))
-}
-
-function clockTime(ms: number) {
-  const d = new Date(ms)
-  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
-}
-
-function tokens(n: number) {
-  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}k`
-}
-
-function timeLeft(ms: number) {
-  return ms < 60_000 ? 'under a minute left' : `${minutes(ms)} min left`
+  titleRefused: false,
+  seat: '',
 }
 
 function cacheLength(ms: number) {
-  return ms >= HOUR_MS && ms % HOUR_MS === 0 ? `${ms / HOUR_MS}-hour` : `${minutes(ms)}-minute`
+  return span(ms)
 }
 
 // "5m", "1h", "30m", "90s": any length, so a cache length Claude Code adds later still reads.
@@ -264,17 +275,39 @@ async function save($: EngineInterface) {
   const { value: keepWarm = false } = await $.state.get(KEEP_WARM)
   const { value: stopAt = 0 } = await $.state.get(STOP_AT)
   const { value: ttl = null } = await $.state.get(TTL)
-  const saved: KeepWarmSaved = { lastRequestAt, keepWarm, stopAt, ttl, savedAt: await $.clock.now() }
+  const { value: onSince = 0 } = await $.state.get(ON_SINCE)
+  const { value: isMuted = false } = await $.state.get(MUTED)
+  const saved: KeepWarmSaved = { lastRequestAt, keepWarm, stopAt, ttl, onSince, isMuted, savedAt: await $.clock.now() }
   await $.store.set(live.storeKey, saved)
 }
 
+// Setting another stop time while it is on keeps the time it has been on for.
 async function setKeepWarm($: EngineInterface, isOn: boolean, stopAt: number) {
+  const t = await $.clock.now()
+  const { value: wasOn = false } = await $.state.get(KEEP_WARM)
+  const { value: onSince = 0 } = await $.state.get(ON_SINCE)
+  await $.state.set(ON_SINCE, isOn ? (wasOn && onSince > 0 ? onSince : t) : 0)
+  await $.state.set(NOW, t)
   await $.state.set(KEEP_WARM, isOn)
   await $.state.set(STOP_AT, isOn ? stopAt : 0)
   await $.state.set(PINGS, [])
   await $.state.set(PING_ERROR, '')
+  if (isOn) await $.state.set(MUTED, false)
+  live.titleRefused = false
   await save($)
   await syncTitle($)
+}
+
+// The person's own "stop": the smart mode leaves this session alone too, until `backToSmart` or
+// another "on". A stop time that ran out is no such wish: the smart mode then takes over.
+async function stopHere($: EngineInterface) {
+  await $.state.set(MUTED, true)
+  await setKeepWarm($, false, 0)
+}
+
+async function backToSmart($: EngineInterface) {
+  await $.state.set(MUTED, false)
+  await setKeepWarm($, false, 0)
 }
 
 // The "On in new sessions" setting: keep-warm on for a session Claude Code started new and the
@@ -315,9 +348,11 @@ async function syncTitle($: EngineInterface) {
     if (!match) return
     const title: string = JSON.parse(`"${match[1]}"`)
     const hasMark = title.startsWith(TITLE_MARK)
-    if (wantsMark === hasMark) return
+    if (wantsMark === hasMark || live.titleRefused) return
     const base = hasMark ? title.slice(TITLE_MARK.length) : title
-    await $.tool.call({ tool: SET_TITLE_TOOL, session_id: 'self', title: wantsMark ? TITLE_MARK + base : base })
+    live.titleRefused = true
+    const renamed = await $.tool.call({ tool: SET_TITLE_TOOL, session_id: 'self', title: wantsMark ? TITLE_MARK + base : base })
+    live.titleRefused = 'deny' in renamed && Boolean(renamed.deny)
   } catch {
     // No session tools here (a terminal session), or the app declined the rename: leave the title.
   }
@@ -331,6 +366,9 @@ async function ping($: EngineInterface, startedAt: number, lastRequestAt: number
   if (!r.isAnswered && r.reason === 'nothing-to-fork') {
     // Claude Code has no request of this conversation to repeat yet: send the visible one.
     await $.state.set(WAITS, true)
+    // The smart mode never writes in the chat: only a session switched on by hand does.
+    const { value: isOn = false } = await $.state.get(KEEP_WARM)
+    if (!isOn) return
     const { value: contextTokens = 0 } = await $.state.get(CONTEXT)
     const { context } = await $.session.usage()
     if (!(await checkRoom($, context.window, contextTokens))) await visiblePing($, startedAt)
@@ -342,10 +380,10 @@ async function ping($: EngineInterface, startedAt: number, lastRequestAt: number
     const status = r.status ?? 0
     if (status >= 400 && status < 500 && status !== 429) {
       await $.state.set(PING_ERROR, `HTTP ${status}`)
-      $.ui.toast(`Keep-warm ping failed (HTTP ${status}); the cache will expire normally.`)
+      $.ui.toast(`Пинг не прошёл (HTTP ${status}), кеш остынет как обычно.`)
       return
     }
-    $.ui.toast(`Keep-warm ping failed (HTTP ${status || '?'}); retrying in ${PING_RETRY_MS / 1000} s.`)
+    $.ui.toast(`Пинг не прошёл (HTTP ${status || '?'}), повторим через ${PING_RETRY_MS / 1000} с.`)
     live.pingPendingUntil = startedAt + PING_RETRY_MS
     return
   }
@@ -354,12 +392,13 @@ async function ping($: EngineInterface, startedAt: number, lastRequestAt: number
   const done: KeepWarmPing = { at: startedAt, isHit, read }
   const { value: pings = [] } = await $.state.get(PINGS)
   await $.state.set(PINGS, [...pings, done].slice(-MAX_PINGS))
+  await addTotals($, { pings: 1, spent: read * READ_PRICE + written * WRITE_PRICE })
   // A ping that found the cache cold proves the cache is shorter than assumed, which pauses
   // keep-warm (another cold ping would only pay for a full re-write again), unless the cache had
   // already outlived as long a gap: then it was dropped early, and this ping has cached it again.
   const gapMs = startedAt - lastRequestAt
   if (await observe($, gapMs, r.usage)) {
-    $.ui.toast(`Keep-warm ping found the cache cold, though it had lasted ${minutes(gapMs)} min before. The ping cached the conversation again; keep-warm carries on.`)
+    $.ui.toast(`Кеш пропал раньше срока, хотя до этого держался ${span(gapMs)}. Пинг записал его заново, греем дальше.`)
   }
   await $.state.set(LAST, startedAt)
   await save($)
@@ -399,12 +438,13 @@ async function visiblePing($: EngineInterface, startedAt: number) {
   const r = await $.prompt.submit({ text: VISIBLE_PING_TEXT })
   if (typeof r.drop === 'string') {
     live.visiblePingAt = 0
-    $.ui.toast(`Keep-warm ping not sent: ${r.drop}`)
+    $.ui.toast(`Пинг не отправлен: ${r.drop}`)
   }
 }
 
 async function tick($: EngineInterface) {
   const t = await $.clock.now()
+  await loadPrefs($)
   const usage = await $.session.usage()
   const { value: shortAfter = 0 } = await $.state.get(SHORT_AFTER)
   const ttl = correctTtl(await detectTtl($, usage), shortAfter)
@@ -424,19 +464,19 @@ async function tick($: EngineInterface) {
   }
 
   const { value: isOn = false } = await $.state.get(KEEP_WARM)
-  if (!isOn) return
+  const { value: stopAt = 0 } = await $.state.get(STOP_AT)
+  if (isOn && stopAt > 0 && t >= stopAt) {
+    await setKeepWarm($, false, 0)
+    $.ui.toast(`Прогрев выключен в ${clockTime(stopAt)}, как вы просили. Кеш остынет сам.`)
+    return
+  }
   // Invisible once the conversation has answered in this run; before that, the visible ping,
   // whose fit is worked out once so the line can say in advance when it has to wait.
   const { value: sawResponse = false } = await $.state.get(SAW_RESPONSE)
   const { value: waits = false } = await $.state.get(WAITS)
   const needsVisible = !sawResponse || waits
+  if (!isOn && (await smartState($, t, contextTokens, needsVisible)) !== 'ready') return
   if (needsVisible && !live.roomChecked) await checkRoom($, usage.context.window, contextTokens)
-  const { value: stopAt = 0 } = await $.state.get(STOP_AT)
-  if (stopAt > 0 && t >= stopAt) {
-    await setKeepWarm($, false, 0)
-    $.ui.toast(`Keep-warm stopped at ${clockTime(stopAt)} as asked; the cache will expire normally.`)
-    return
-  }
   const idle = t - last
   const isPingWindow =
     ttl !== null &&
@@ -447,9 +487,9 @@ async function tick($: EngineInterface) {
   if (!isPingWindow || t < live.pingPendingUntil) return
 
   const { value: pings = [] } = await $.state.get(PINGS)
-  if (stopAt === 0 && pings.length >= MAX_PINGS) {
+  if (isOn && stopAt === 0 && pings.length >= MAX_PINGS) {
     await setKeepWarm($, false, 0)
-    $.ui.toast(`Keep-warm stopped itself after ${MAX_PINGS} pings in a row; the cache will expire.`)
+    $.ui.toast(`Прогрев выключился сам: ${pingCount(MAX_PINGS)} подряд без вас. Кеш остынет.`)
     return
   }
   live.pingPendingUntil = t + PING_PENDING_MS
@@ -458,16 +498,204 @@ async function tick($: EngineInterface) {
   else if (!nearlyFull) await visiblePing($, t)
 }
 
-// "3h", "90m", "until 18:00" -> when keep-warm stops; 0 = no stop time; -1 = not understood.
-function parseStop(text: string, now: number) {
-  if (text === '') return 0
-  const duration = DURATION.exec(text)
-  if (duration) return now + Number(duration[1]) * (duration[2] === 'h' ? HOUR_MS : 60_000)
-  const until = UNTIL.exec(text)
-  if (!until) return -1
-  const at = new Date(now)
-  at.setHours(Number(until[1]), Number(until[2]), 0, 0)
-  return at.getTime() > now ? at.getTime() : at.getTime() + 24 * HOUR_MS
+// What the smart mode makes of this session now: see `smartOf`.
+async function smartState($: EngineInterface, t: number, contextTokens: number, isNextVisible: boolean) {
+  const { value: prefs = DEFAULT_PREFS } = await $.state.get(PREFS)
+  const { value: isMuted = false } = await $.state.get(MUTED)
+  const { value: lastUse = 0 } = await $.state.get(LAST_USE)
+  const { value: ttl = null } = await $.state.get(TTL)
+  return smartOf(prefs, { isMuted, lastUse, contextTokens, isNextVisible, now: t, pingEvery: (ttl?.ms ?? HOUR_MS) - PING_LEAD_MS })
+}
+
+// The person is back after longer than the cache lives by itself, and pings kept it: without them
+// this request would have written the conversation anew instead of reading it.
+async function countReturn($: EngineInterface, t: number, usage: ModelUsage) {
+  const { value: lastUse = 0 } = await $.state.get(LAST_USE)
+  const { value: pings = [] } = await $.state.get(PINGS)
+  const { value: ttl = null } = await $.state.get(TTL)
+  const { cache_read_input_tokens: read, cache_creation_input_tokens: written } = usage
+  if (pings.length === 0 || lastUse === 0 || t - lastUse <= (ttl?.ms ?? HOUR_MS) || read < HIT_SHARE * (read + written)) return
+  await addTotals($, { returns: 1, saved: read * (WRITE_PRICE - READ_PRICE) })
+}
+
+// Sessions share the sums, so each write goes in only over the version it was worked out from.
+async function addTotals($: EngineInterface, more: Partial<KeepWarmTotals>) {
+  for (let attempt = 0; attempt < STORE_TRIES; attempt++) {
+    const { value, version } = await $.store.get(TOTALS_KEY, { isVersioned: true })
+    const was = readTotals(value)
+    const totals: KeepWarmTotals = {
+      since: was.since || (await $.clock.now()),
+      pings: was.pings + (more.pings ?? 0),
+      spent: was.spent + (more.spent ?? 0),
+      returns: was.returns + (more.returns ?? 0),
+      saved: was.saved + (more.saved ?? 0),
+    }
+    const { isSet } = await $.store.set(TOTALS_KEY, totals, { ifVersion: version })
+    if (!isSet) continue
+    await $.state.set(TOTALS, totals)
+    return
+  }
+}
+
+// The look and the sums, read from the store shared by every session: a change made in one shows
+// in the others at their next check.
+async function loadPrefs($: EngineInterface) {
+  const prefs = readPrefs(await $.store.get(PREFS_KEY))
+  const { value: known } = await $.state.get(PREFS)
+  if (JSON.stringify(known) !== JSON.stringify(prefs)) await $.state.set(PREFS, prefs)
+  const totals = readTotals(await $.store.get(TOTALS_KEY))
+  const { value: knownTotals } = await $.state.get(TOTALS)
+  if (JSON.stringify(knownTotals) !== JSON.stringify(totals)) await $.state.set(TOTALS, totals)
+  return prefs
+}
+
+async function setPrefs($: EngineInterface, change: Partial<KeepWarmPrefs>) {
+  const prefs = { ...readPrefs(await $.store.get(PREFS_KEY)), ...change }
+  await $.store.set(PREFS_KEY, prefs)
+  await $.state.set(PREFS, prefs)
+}
+
+// The title mark is a plugin setting Claude Code itself keeps (it is in /config too). Writing it reloads the mod.
+async function setTitleMark($: EngineInterface, isOn: boolean) {
+  const { deny } = await $.config.set({ key: 'cache-keep-warm.title_mark', value: isOn })
+  if (deny) {
+    $.ui.toast(`Настройка не изменилась: ${deny}`)
+    return
+  }
+  live.titleMark = isOn
+  live.titleRefused = false
+  await $.state.set(TITLE_MARKED, isOn)
+  await syncTitle($)
+}
+
+// The panel's small form in the desktop app's side column, opened by the mod itself.
+async function showWidget($: EngineInterface) {
+  try {
+    const { sideWidget } = await loadPrefs($)
+    const { value: isClosed = false } = await $.state.get(WIDGET_CLOSED)
+    if (!sideWidget || isClosed) return
+    if (!(await $.session.surfaces()).includes('desktop')) return
+    if ((await $.ui.panes()).some(pane => pane.id === PANE)) return
+    await $.ui.open({ id: PANE, title: PANE_TITLE, placement: 'widget' })
+  } catch (error) {
+    $.ui.log(`keep-warm: виджет не открылся: ${String(error)}`)
+  }
+}
+
+// A pane already shown as a widget keeps that seat when opened again, so it is closed first.
+async function openPanel($: EngineInterface) {
+  if (live.seat === 'widget') await $.ui.close({ id: PANE })
+  await $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, closeOnEscape: true, columns: PANE_COLUMNS, rows: PANE_ROWS })
+}
+
+// Everything the line, the panel, the widget and the command say, worked out once.
+async function snapshot($: EngineInterface) {
+  const { value: last = 0 } = await $.state.get(LAST)
+  const { value: now = 0 } = await $.state.get(NOW)
+  const { value: isOn = false } = await $.state.get(KEEP_WARM)
+  const { value: onSince = 0 } = await $.state.get(ON_SINCE)
+  const { value: stopAt = 0 } = await $.state.get(STOP_AT)
+  const { value: pings = [] } = await $.state.get(PINGS)
+  const { value: ttl = null } = await $.state.get(TTL)
+  const { value: contextTokens = 0 } = await $.state.get(CONTEXT)
+  const { value: isWaiting = false } = await $.state.get(WAITING)
+  const { value: shortAfter = 0 } = await $.state.get(SHORT_AFTER)
+  const { value: waits = false } = await $.state.get(WAITS)
+  const { value: sawResponse = false } = await $.state.get(SAW_RESPONSE)
+  const { value: pingError = '' } = await $.state.get(PING_ERROR)
+  const { value: nearlyFull = false } = await $.state.get(NEARLY_FULL)
+  const { value: prefs = DEFAULT_PREFS } = await $.state.get(PREFS)
+  const { value: totals = readTotals(undefined) } = await $.state.get(TOTALS)
+
+  const t = Math.max(now, last)
+  const ttlMs = ttl?.ms ?? HOUR_MS
+  const canKeepWarm = ttl !== null && ttl.ms >= KEEP_WARM_MIN_TTL_MS
+  // The next ping has to be the visible one: before the conversation has answered in this run.
+  const isNextVisible = !sawResponse || waits
+  const isBlocked = isNextVisible && nearlyFull
+  const smart = await smartState($, t, contextTokens, isNextVisible)
+  const isActive = isOn || smart === 'ready'
+  const isGuarded = isActive && canKeepWarm && !pingError && !isBlocked
+  const expiresAt = last + ttlMs
+  const remaining = expiresAt - t
+  const isWarm = last > 0 && remaining > 0
+  const share = isWarm ? remaining / ttlMs : 0
+  const mood = moodOf(last > 0, share, isGuarded)
+  const color = colorOf(prefs.palette, mood, isGuarded)
+  // No switch where keep-warm can never ping (an API key, or a short cache set on purpose).
+  const canToggle = isOn || !ttl || canKeepWarm || ttl.reason === 'overage' || ttl.reason === 'observed'
+
+  const isPaused = isActive && ttl !== null && !canKeepWarm
+  const status = isPaused ? 'на паузе' : !isOn ? SMART_NAME[smart] : onSince > 0 ? (t - onSince < 60_000 ? 'включён только что' : `включён ${span(t - onSince)}`) : 'включён'
+  const main = last === 0 ? 'кеша пока нет' : isWarm ? span(remaining) : `остыл в ${clockTime(expiresAt)}`
+  const until = isWarm ? ` до ${clockTime(expiresAt)}` : ''
+  const nextPing = isWarm && isGuarded ? `${clockTime(expiresAt - PING_LEAD_MS)}${isNextVisible ? SHOWS_IN_CHAT : ''}` : ''
+
+  // What needs the person's eye, shown even in the short line.
+  const alerts: string[] = []
+  if (isWaiting && isWarm) alerts.push('Claude ждёт ваш ответ')
+  if (ttl && !canKeepWarm) {
+    if (ttl.reason === 'observed') alerts.push(`кеш пропал через ${span(shortAfter)}, раньше срока`)
+    else if (ttl.reason === 'overage') alerts.push(`лимит плана исчерпан, кеш живёт ${cacheLength(ttl.ms)}`)
+    else alerts.push(`кеш живёт ${cacheLength(ttl.ms)} (${ttl.reason === 'api' ? 'API-ключ' : 'ваши настройки'}), для прогрева нужен час`)
+  } else if (isActive) {
+    if (pingError) alerts.push(`пинг не прошёл: ${pingError}`)
+    else if (!ttl) alerts.push(WAITS_TEXT)
+    else if (isBlocked) alerts.push(NEARLY_FULL_TEXT)
+  }
+
+  const details: string[] = []
+  const lastPing = pings[pings.length - 1]
+  if (nextPing) details.push(`пинг в ${nextPing}`)
+  if (isOn && stopAt) details.push(`выключится в ${clockTime(stopAt)}`)
+  if (lastPing) details.push(`${pingCount(pings.length)} ${lastPing.isHit ? '✓' : '✗'}`)
+  if (contextTokens > 0 && last > 0) {
+    if (!isWarm) details.push(`следующее сообщение перезапишет ${tokens(contextTokens)}`)
+    else if (!isGuarded && remaining < EXPIRING_MS) details.push(`потом перезапись ${tokens(contextTokens)}`)
+    else details.push(`в кеше ${tokens(contextTokens)}`)
+  }
+
+  return { isOn, smart, isMuted: smart === 'muted', totals, now: t, stopAt, pings, ttl, contextTokens, isNextVisible, prefs, isGuarded, expiresAt, isWarm, share, mood, color, canToggle, status, main, until, nextPing, alerts, details, last }
+}
+
+const TTL_REASON = { subscription: 'подписка', api: 'API-ключ', overage: 'лимит плана исчерпан', setting: 'ваши настройки', observed: 'остывал раньше срока' } as const
+
+function pingLine(p: KeepWarmPing) {
+  return `${clockTime(p.at)} · ${p.isHit ? `прочитано ${tokens(p.read)} из кеша` : 'кеш уже остыл'}`
+}
+
+async function warmFor($: EngineInterface, forMs: number) {
+  await setKeepWarm($, true, forMs > 0 ? (await $.clock.now()) + forMs : 0)
+}
+
+function hoursName(prefs: KeepWarmPrefs) {
+  return (SMART_HOURS.find(h => h.id === prefs.smartHours)?.name ?? '').toLowerCase()
+}
+
+function limitName(prefs: KeepWarmPrefs) {
+  return PING_LIMITS.find(l => l.pings === prefs.smartPings)?.name ?? ''
+}
+
+function signed(n: number) {
+  return `${n >= 0 ? '+' : '-'}${tokens(Math.abs(n))}`
+}
+
+function totalRows(totals: KeepWarmTotals): [string, string][] {
+  return [
+    ['Пинги', `${totals.pings}, потрачено ${tokens(totals.spent)}`],
+    ['Возвраты в тёплый кеш', `${totals.returns}, сбережено ${tokens(totals.saved)}`],
+  ]
+}
+
+function balanceText(totals: KeepWarmTotals) {
+  return `${pingCount(totals.pings)} за ${tokens(totals.spent)}, возвратов в тёплый кеш ${totals.returns}, баланс ${signed(totals.saved - totals.spent)}`
+}
+
+// The samples in the panel: a cache two thirds full, and the colours from hot to nearly lost.
+const SAMPLE_MOODS = ['warm', 'cooling', 'urgent'] as const
+
+function sampleColor(palette: KeepWarmPrefs['palette']) {
+  return colorOf(palette, 'warm', true)
 }
 
 export const register: Register = (on, options) => {
@@ -477,13 +705,14 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: COMMAND,
-      description: 'Keep this session\'s prompt cache warm: on [3h | until 18:00], off, or status',
-      argumentHint: '[on [3h|until 18:00] | off]',
+      description: 'Прогрев кеша этой сессии: вкл [3ч | до 18:00], выкл, авто, статус, настройки',
+      argumentHint: '[3ч | до 18:00 | выкл | авто | настройки]',
       immediate: true,
     })
 
     live.storeKey = STORE_PREFIX + (await $.session.id())
     live.isFirstRequest = true
+    await $.state.set(TITLE_MARKED, live.titleMark)
     const plan = (await $.store.get(PLAN_TTL_KEY)) as KeepWarmTtl | undefined
     if (plan && typeof plan.ms === 'number') live.planTtl = plan
 
@@ -499,6 +728,8 @@ export const register: Register = (on, options) => {
         if (saved.lastRequestAt > last) await $.state.set(LAST, saved.lastRequestAt)
         await $.state.set(KEEP_WARM, saved.keepWarm)
         await $.state.set(STOP_AT, saved.stopAt ?? 0)
+        await $.state.set(ON_SINCE, saved.onSince ?? 0)
+        await $.state.set(MUTED, saved.isMuted ?? false)
       } else live.isUnseen = true
       await $.state.set(RESTORED, true)
       await save($)
@@ -521,8 +752,28 @@ export const register: Register = (on, options) => {
     $.clock.every(TICK_MS, () => void tick($))
     void syncTitle($)
     $.clock.every(TITLE_SYNC_MS, () => void syncTitle($))
+    void showWidget($)
 
     return next(e)
+  })
+
+  // The desktop app joins after the session has started: the side widget waits for it.
+  on('session.attach', { surface: 'desktop' }, async ($, e, next) => {
+    const result = await next(e)
+    void showWidget($)
+    return result
+  })
+
+  // Closing the widget by hand keeps it away for this session; closing the panel puts it back.
+  on('ui.close', { id: PANE }, async ($, e, next) => {
+    const seat = live.seat
+    const result = await next(e)
+    live.seat = ''
+    if (e.origin.kind === 'person') {
+      if (seat === 'widget') await $.state.set(WIDGET_CLOSED, true)
+      else void showWidget($)
+    }
+    return result
   })
 
   // A session reopened (an app relaunch, a resume): Claude Code says how long ago its last
@@ -594,6 +845,10 @@ export const register: Register = (on, options) => {
       await $.state.set(PINGS, [...pings, done].slice(-MAX_PINGS))
       live.visiblePingAt = 0
       live.pingTurnId = e.turnId
+      await addTotals($, { pings: 1, spent: read * READ_PRICE + written * WRITE_PRICE })
+    } else if (e.turnId !== live.pingTurnId) {
+      await countReturn($, t, u)
+      await $.state.set(LAST_USE, t)
     }
     // Not the first request after a start: a restart can change the prompt itself (a new
     // Claude Code version), which re-writes the cache whatever the gap, so it proves nothing.
@@ -619,9 +874,9 @@ export const register: Register = (on, options) => {
       } else if (live.visiblePingAt > 0) {
         live.visiblePingAt = 0
         if (e.reason === 'error') {
-          const why = e.answer.trim() || 'an API error'
+          const why = e.answer.trim() || 'ошибка API'
           await $.state.set(PING_ERROR, why)
-          $.ui.toast(`Keep-warm ping failed: ${why}. The cache will expire normally.`)
+          $.ui.toast(`Пинг не прошёл: ${why}. Кеш остынет как обычно.`)
         }
       }
     }
@@ -639,133 +894,249 @@ export const register: Register = (on, options) => {
   })
 
   on('command.run', { command: COMMAND }, async ($, e) => {
-    const t = await $.clock.now()
-    const words = e.args.trim().toLowerCase()
-    const [first = ''] = words.split(/\s+/)
-    if (first === 'off') {
-      await setKeepWarm($, false, 0)
-    } else if (words !== '' && words !== 'status') {
-      const stopAt = parseStop(first === 'on' ? words.slice(2).trim() : words, t)
-      if (stopAt < 0) return { text: 'Not understood. Try: /keepwarm on, /keepwarm 3h, /keepwarm until 18:00, /keepwarm off' }
-      await setKeepWarm($, true, stopAt)
+    const asked = readCommand(e.args, await $.clock.now())
+    if (asked.kind === 'unknown') {
+      return { text: 'Не понял. Примеры: /keepwarm вкл, /keepwarm 3ч, /keepwarm до 18:00, /keepwarm выкл, /keepwarm авто, /keepwarm настройки' }
     }
+    if (asked.kind === 'panel') {
+      await openPanel($)
+      return { text: 'Панель настроек открыта.' }
+    }
+    if (asked.kind === 'off') await stopHere($)
+    if (asked.kind === 'smart') await backToSmart($)
+    if (asked.kind === 'on') await setKeepWarm($, true, asked.stopAt)
 
-    const { value: isOn = false } = await $.state.get(KEEP_WARM)
-    const { value: stopAt = 0 } = await $.state.get(STOP_AT)
-    const { value: ttl = null } = await $.state.get(TTL)
-    const { value: pings = [] } = await $.state.get(PINGS)
-    const { value: waits = false } = await $.state.get(WAITS)
-    const { value: sawResponse = false } = await $.state.get(SAW_RESPONSE)
+    const s = await snapshot($)
     const lines = [
-      isOn
-        ? `Keep-warm on${stopAt ? ` until ${clockTime(stopAt)}` : ` (stops itself after ${MAX_PINGS} pings in a row)`}: about ${minutes(PING_LEAD_MS)} min before the cache would expire, it re-reads the conversation from cache in the background. A cold cache is never pinged.`
-        : 'Keep-warm off: the cache expires normally.',
+      s.isOn
+        ? `Прогрев ${s.status}${s.stopAt ? `, выключится в ${clockTime(s.stopAt)}` : `, выключится сам после ${MAX_PINGS} пингов подряд`}. Примерно за ${span(PING_LEAD_MS)} до остывания диалог перечитывается из кеша в фоне. Остывший кеш не трогаем.`
+        : `Прогрев ${s.status}.`,
     ]
-    if (isOn && (waits || !sawResponse)) lines.push('Claude Code can repeat this conversation invisibly only once it has answered since the app started, so the next ping is a short message in the chat.')
-    if (ttl) lines.push(`This session's cache lasts ${cacheLength(ttl.ms)} (${ttl.reason === 'observed' ? 'seen expiring sooner than expected' : ttl.reason}).`)
-    if (ttl && ttl.ms < KEEP_WARM_MIN_TTL_MS) lines.push(`Keep-warm only pings a cache of ${minutes(KEEP_WARM_MIN_TTL_MS)} min or longer.`)
-    for (const p of pings.slice(-HISTORY_SHOWN)) {
-      lines.push(`${clockTime(p.at)} · ${p.isHit ? `read ${tokens(p.read)} from cache` : 'found the cache cold'}`)
-    }
+    if (!s.isOn && !s.isMuted && s.prefs.smart) lines.push(`Умный режим сам греет диалоги от ${tokens(SMART_MIN_TOKENS)} токенов: ${hoursName(s.prefs)}, перерывы ${limitName(s.prefs)}.`)
+    if (s.isOn && s.isNextVisible) lines.push('После запуска приложения первый пинг будет коротким сообщением в чате, следующие незаметны.')
+    if (s.ttl) lines.push(`Кеш этой сессии живёт ${cacheLength(s.ttl.ms)} (${TTL_REASON[s.ttl.reason]}).`)
+    if (s.ttl && s.ttl.ms < KEEP_WARM_MIN_TTL_MS) lines.push(`Прогрев работает, только если кеш живёт от ${span(KEEP_WARM_MIN_TTL_MS)}.`)
+    for (const p of s.pings.slice(-HISTORY_SHOWN)) lines.push(pingLine(p))
+    if (s.totals.pings > 0) lines.push(`Итог по всем сессиям: ${balanceText(s.totals)}.`)
     return { text: lines.join('\n') }
   })
 
+  // The line above the prompt. Nothing wraps: the time and the buttons keep their size, and only the
+  // details that fit are drawn.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     if (e.props.hasSurvey) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
-    const { value: last = 0 } = await $.state.get(LAST)
-    const { value: now = 0 } = await $.state.get(NOW)
-    const { value: isOn = false } = await $.state.get(KEEP_WARM)
-    const { value: stopAt = 0 } = await $.state.get(STOP_AT)
-    const { value: pings = [] } = await $.state.get(PINGS)
-    const { value: ttl = null } = await $.state.get(TTL)
-    const { value: contextTokens = 0 } = await $.state.get(CONTEXT)
-    const { value: isWaiting = false } = await $.state.get(WAITING)
-    const { value: shortAfter = 0 } = await $.state.get(SHORT_AFTER)
-    const { value: waits = false } = await $.state.get(WAITS)
-    const { value: sawResponse = false } = await $.state.get(SAW_RESPONSE)
-    const { value: pingError = '' } = await $.state.get(PING_ERROR)
-    const { value: nearlyFull = false } = await $.state.get(NEARLY_FULL)
-    // The next ping has to be the visible one but the conversation is too full for it.
-    const isBlocked = (!sawResponse || waits) && nearlyFull
+    const s = await snapshot($)
+    const columns = e.props.bodyColumns
+    const isTerminal = e.surface === 'terminal'
+    const cells = columns < SCALE_COLUMNS ? 0 : columns < NARROW_COLUMNS ? NARROW_CELLS : LINE_CELLS
+    const hasSettings = columns >= SETTINGS_COLUMNS
+    const toggle = s.isOn ? 'Стоп' : QUICK_LABEL
+    const buttons = [...(s.canToggle ? [toggle] : []), ...(hasSettings ? ['Настройки'] : [])]
+    const fixed = 1 + DETAIL_GAP + scaleCells(s.prefs.design, cells) + DETAIL_GAP + s.main.length + s.until.length
+    const room = columns - fixed - buttons.reduce((n, label) => n + label.length + 5, 0)
+    const [status, ...notes] = fit([s.status, ...s.alerts, ...(s.prefs.details ? s.details : [])], room)
 
-    const t = Math.max(now, last)
-    const ttlMs = ttl?.ms ?? HOUR_MS
-    const canKeepWarm = ttl !== null && ttl.ms >= KEEP_WARM_MIN_TTL_MS
-    // Green only while keep-warm is on and able to ping; everything else stays default grey.
-    const isGreen = isOn && canKeepWarm && !pingError && !isBlocked
-    const expiresAt = last + ttlMs
-    const remaining = expiresAt - t
-    const isWarm = last > 0 && remaining > 0
-    const filled = isWarm ? Math.max(1, Math.ceil((remaining / ttlMs) * BAR_CELLS)) : 0
-    const quarters = CIRCLE_BY_QUARTER.length
-    const circle = isWarm
-      ? CIRCLE_BY_QUARTER[Math.min(quarters, Math.max(1, Math.ceil((remaining / ttlMs) * quarters))) - 1]
-      : CIRCLE_COLD
-
-    // The first part (time left) is drawn bold; the dot and the button already say whether
-    // keep-warm is on, so the text no longer repeats it.
-    const main = last === 0 ? 'nothing cached yet' : isWarm ? timeLeft(remaining) : `cold since ${clockTime(expiresAt)}`
-    // "58 min left (14:12)": the clock time the cache expires, right after the time left.
-    const expiresText = isWarm ? ` (${clockTime(expiresAt)})` : ''
-    const parts: string[] = []
-    if (isWaiting && isWarm) parts.push('waiting for your answer')
-
-    if (ttl && !canKeepWarm) {
-      if (ttl.reason === 'observed') parts.push(`cache expired after ${minutes(shortAfter)} min, sooner than expected`, 'keep-warm paused')
-      else if (ttl.reason === 'overage') parts.push(`${cacheLength(ttl.ms)} cache while over your plan limit`, 'keep-warm paused')
-      else parts.push(`${cacheLength(ttl.ms)} cache (${ttl.reason === 'api' ? 'API key' : 'your settings'})`, 'keep-warm needs the 1-hour cache')
-    } else if (isOn) {
-      const lastPing = pings[pings.length - 1]
-      if (stopAt) parts.push(`keep-warm stops ${clockTime(stopAt)}`)
-      // With the cache length unknown no ping can go out; before the conversation has answered in
-      // this run the next one is the visible ping.
-      if (pingError) parts.push(`ping failed: ${pingError}`)
-      else if (!ttl) parts.push(WAITS_TEXT)
-      else if (isBlocked) parts.push(NEARLY_FULL_TEXT)
-      else if (isWarm) parts.push(`next ping ${clockTime(last + ttlMs - PING_LEAD_MS)}${sawResponse && !waits ? '' : SHOWS_IN_CHAT}`)
-      if (lastPing) parts.push(`${pings.length} ping${pings.length === 1 ? '' : 's'} ${lastPing.isHit ? '✓' : '✗'}`)
-    }
-
-    if (contextTokens > 0 && last > 0) {
-      if (!isWarm) parts.push(`your next message re-writes ${tokens(contextTokens)}`, ...(isGreen ? ['keep-warm restarts after it'] : []))
-      else if (!isGreen && remaining < EXPIRING_MS) parts.push(`after ${clockTime(expiresAt)} your next message re-writes ${tokens(contextTokens)}`)
-      else parts.push(`${tokens(contextTokens)} cached`)
-    }
-
-    // No toggle where keep-warm can never ping (an API key, or a short cache set on purpose).
-    const canToggle = isOn || !ttl || canKeepWarm || ttl.reason === 'overage' || ttl.reason === 'observed'
-
-    // Each detail is its own element and the spacing comes from the layout (column gaps), which
-    // no surface squeezes the way it squeezes runs of spaces inside one text. In a narrow window
-    // nothing wraps: the time and the button keep their size and the details are cut at the edge.
     return (
-      <Box alignItems="center" flexWrap="nowrap">
+      <Box alignItems="center" flexWrap="nowrap" columnGap={DETAIL_GAP}>
         <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" flexWrap="nowrap" alignItems="center" columnGap={DETAIL_GAP}>
+          <Box flexShrink={0}>{s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>}</Box>
+          {cells > 0 && s.prefs.design !== 'mini' && scale({ Box, Text }, { design: s.prefs.design, share: s.share, color: s.color, cells, isTerminal })}
           <Box flexShrink={0}>
-            {isGreen ? <Text color="green" bold>{circle}</Text> : <Text dimColor>{circle}</Text>}
+            <Text bold tabular>{s.main}</Text>
+            <Text dimColor tabular>{s.until}</Text>
           </Box>
-          <Box flexShrink={0}>
-            {isGreen ? <Text color="green">{BAR_FULL.repeat(filled)}</Text> : <Text dimColor>{BAR_FULL.repeat(filled)}</Text>}
-            <Text dimColor>{BAR_EMPTY.repeat(BAR_CELLS - filled)}</Text>
-          </Box>
-          <Box flexShrink={0}>
-            <Text bold>{main}</Text>
-            <Text dimColor>{expiresText}</Text>
-          </Box>
-          {parts.flatMap(p => [
-            <Box flexShrink={0}><Text dimColor>·</Text></Box>,
-            <Box flexShrink={0}><Text dimColor>{p}</Text></Box>,
-          ])}
+          {status && (
+            <Box flexShrink={0}>{s.isGuarded ? <Text color="success">{status}</Text> : s.isOn ? <Text color="warning">{status}</Text> : <Text dimColor>{status}</Text>}</Box>
+          )}
+          {notes.map(note => (
+            <Box flexShrink={0}><Text dimColor>· {note}</Text></Box>
+          ))}
         </Box>
-        {canToggle && (
-          <Box flexShrink={0}>
-            <Button
-              key="toggle"
-              label={isOn ? 'Stop' : 'Keep warm'}
-              onPress={() => setKeepWarm($, !isOn, 0)}
+        <Box flexShrink={0} gap="xs">
+          {s.canToggle && <Button key="toggle" label={toggle} onPress={() => (s.isOn ? stopHere($) : warmFor($, QUICK_MS))} />}
+          {hasSettings && <Button key="settings" label="Настройки" dimColor onPress={() => openPanel($)} />}
+        </Box>
+      </Box>
+    )
+  })
+
+  // The panel: how the cache is doing, the switch with a time, the look and the settings. In its
+  // small seat (the desktop app's side column) only what reads at a glance, as clicks may not reach it.
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const { Box, Button, Select, Text } = $.ui.resolve(e)
+    const s = await snapshot($)
+    const { value: hasTitleMark = live.titleMark } = await $.state.get(TITLE_MARKED)
+    live.seat = e.props.placement
+    const isTerminal = e.surface === 'terminal'
+    const circle = s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>
+    const statusText = s.isGuarded ? <Text color="success">{s.status}</Text> : s.isOn ? <Text color="warning">{s.status}</Text> : <Text dimColor>{s.status}</Text>
+    const cells = Math.min(PANEL_CELLS, Math.max(NARROW_CELLS, e.props.bodyColumns - 4))
+    const bar = scale({ Box, Text }, { design: s.prefs.design === 'mini' ? 'line' : s.prefs.design, share: s.share, color: s.color, cells, isTerminal })
+
+    if (e.props.placement === 'widget') {
+      return (
+        <Box flexDirection="column" gap="xs">
+          <Box gap="sm" alignItems="center">
+            {circle}
+            <Text weight="semibold" tabular>{s.main}</Text>
+            <Text dimColor tabular>{s.until.trim()}</Text>
+          </Box>
+          {bar}
+          <Box gap="sm">
+            <Text dimColor>Прогрев</Text>
+            {statusText}
+          </Box>
+          {s.nextPing !== '' && <Text dimColor size="footnote">Пинг в {s.nextPing}</Text>}
+        </Box>
+      )
+    }
+
+    const facts: [string, string][] = [
+      ['Осталось', s.isWarm ? `${s.main},${s.until}` : s.main],
+      ['Прогрев', s.status],
+      ...(s.nextPing ? [['Следующий пинг', s.nextPing] as [string, string]] : []),
+      ...(s.isOn ? [['Выключится', s.stopAt ? `в ${clockTime(s.stopAt)}` : `после ${MAX_PINGS} пингов подряд`] as [string, string]] : []),
+      ...(s.contextTokens > 0 ? [['Размер диалога', `${tokens(s.contextTokens)} токенов`] as [string, string]] : []),
+    ]
+    const toggles = [
+      { key: 'details', name: 'Подробности в строке', hint: 'Время пинга, счётчик, размер диалога', isOn: s.prefs.details, flip: () => setPrefs($, { details: !s.prefs.details }) },
+      { key: 'widget', name: 'Виджет сбоку', hint: 'Только в приложении, появляется в новых сессиях', isOn: s.prefs.sideWidget, flip: () => setPrefs($, { sideWidget: !s.prefs.sideWidget }) },
+      { key: 'title', name: 'Метка в списке сессий', hint: 'Зелёный кружок, пока греем вручную', isOn: hasTitleMark, flip: () => setTitleMark($, !hasTitleMark) },
+    ]
+
+    return (
+      <Box flexDirection="column" gap="md">
+        <Box flexDirection="column" gap="xs">
+          <Box gap="sm" alignItems="center">
+            {circle}
+            <Text size="heading" weight="semibold">{MOOD_TITLE[s.mood]}</Text>
+          </Box>
+          {bar}
+          {s.alerts.map(alert => <Text color="warning">{alert}</Text>)}
+        </Box>
+
+        <Box flexDirection="column">
+          {facts.map(([name, value]) => (
+            <Box justifyContent="space-between" columnGap={DETAIL_GAP}>
+              <Text dimColor>{name}</Text>
+              <Text tabular>{value}</Text>
+            </Box>
+          ))}
+        </Box>
+
+        {s.canToggle && (
+          <Box gap="sm" flexWrap="wrap">
+            {(s.isOn || s.smart === 'ready') && <Button key="stop" label="Остановить" onPress={() => stopHere($)} />}
+            <Button key="hour" label="1 час" onPress={() => warmFor($, HOUR_MS)} />
+            <Button key="three" label="3 часа" variant="primary" onPress={() => warmFor($, QUICK_MS)} />
+            <Button key="open" label="Без срока" onPress={() => warmFor($, 0)} />
+            {s.prefs.smart && (s.isOn || s.isMuted) && <Button key="smart-back" label="Авто" onPress={() => backToSmart($)} />}
+          </Box>
+        )}
+
+        <Box flexDirection="column" gap="xs">
+          <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>
+            <Box flexDirection="column" flexShrink={1}>
+              <Text weight="semibold">Умный режим</Text>
+              <Text dimColor size="footnote">Сам греет диалоги от {tokens(SMART_MIN_TOKENS)} токенов, пока вы ненадолго отошли</Text>
+            </Box>
+            <Button key="switch-smart" label={s.prefs.smart ? 'Вкл' : 'Выкл'} variant={s.prefs.smart ? 'primary' : 'secondary'} onPress={() => setPrefs($, { smart: !s.prefs.smart })} />
+          </Box>
+          {s.prefs.smart && (
+            <Select
+              key="smart-hours"
+              label="Когда"
+              options={SMART_HOURS.map(h => ({ value: h.id, label: h.name }))}
+              value={s.prefs.smartHours}
+              onSelect={value => void setPrefs($, { smartHours: readPrefs({ smartHours: value }).smartHours })}
             />
+          )}
+          {s.prefs.smart && (
+            <Select
+              key="smart-pings"
+              label="Перерывы"
+              options={PING_LIMITS.map(l => ({ value: String(l.pings), label: l.name }))}
+              value={String(s.prefs.smartPings)}
+              onSelect={value => void setPrefs($, { smartPings: readPrefs({ smartPings: Number(value) }).smartPings })}
+            />
+          )}
+        </Box>
+
+        {s.totals.pings > 0 && (
+          <Box flexDirection="column">
+            <Text weight="semibold">Выгода по всем сессиям</Text>
+            {totalRows(s.totals).map(([name, value]) => (
+              <Box justifyContent="space-between" columnGap={DETAIL_GAP}>
+                <Text dimColor>{name}</Text>
+                <Text tabular>{value}</Text>
+              </Box>
+            ))}
+            <Box justifyContent="space-between" columnGap={DETAIL_GAP}>
+              <Text>Итог</Text>
+              <Text bold tabular color={s.totals.saved >= s.totals.spent ? 'success' : 'warning'}>{signed(s.totals.saved - s.totals.spent)}</Text>
+            </Box>
+            <Text dimColor size="footnote">Оценка в условных входных токенах</Text>
+          </Box>
+        )}
+
+        <Box flexDirection="column" gap="xs">
+          <Text weight="semibold">Вид шкалы</Text>
+          <Box gap="sm" flexWrap="wrap">
+            {DESIGNS.map(design => {
+              const isChosen = design.id === s.prefs.design
+              return (
+                <Button key={`design-${design.id}`} plain label={`Вид: ${design.name}${isChosen ? ', выбран' : ''}`} onPress={() => setPrefs($, { design: design.id })}>
+                  <Box flexDirection="column" borderStyle="round" borderColor={isChosen ? 'success' : 'promptBorder'} paddingX={1}>
+                    {design.id === 'mini'
+                      ? <Text color={sampleColor(s.prefs.palette)}>{circleOf(SAMPLE_SHARE)}</Text>
+                      : scale({ Box, Text }, { design: design.id, share: SAMPLE_SHARE, color: sampleColor(s.prefs.palette), cells: SAMPLE_CELLS, isTerminal })}
+                    {isChosen ? <Text bold>{design.name} ✓</Text> : <Text dimColor>{design.name}</Text>}
+                  </Box>
+                </Button>
+              )
+            })}
+          </Box>
+        </Box>
+
+        <Box flexDirection="column" gap="xs">
+          <Text weight="semibold">Цвета</Text>
+          {PALETTES.map(palette => {
+            const isChosen = palette.id === s.prefs.palette
+            return (
+              <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>
+                <Box columnGap={1} flexShrink={1}>
+                  {SAMPLE_MOODS.map(mood => {
+                    const color = colorOf(palette.id, mood, mood === 'warm')
+                    return color ? <Text color={color}>●</Text> : <Text dimColor>●</Text>
+                  })}
+                  <Text>{palette.name}</Text>
+                  {!isTerminal && <Text dimColor size="footnote">{palette.hint}</Text>}
+                </Box>
+                <Button key={`palette-${palette.id}`} label={isChosen ? 'Выбрано' : 'Выбрать'} dimColor={!isChosen} onPress={() => setPrefs($, { palette: palette.id })} />
+              </Box>
+            )
+          })}
+        </Box>
+
+        <Box flexDirection="column" gap="xs">
+          <Text weight="semibold">Настройки</Text>
+          {toggles.map(row => (
+            <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>
+              <Box flexDirection="column" flexShrink={1}>
+                <Text>{row.name}</Text>
+                <Text dimColor size="footnote">{row.hint}</Text>
+              </Box>
+              <Button key={`switch-${row.key}`} label={row.isOn ? 'Вкл' : 'Выкл'} variant={row.isOn ? 'primary' : 'secondary'} onPress={() => row.flip()} />
+            </Box>
+          ))}
+        </Box>
+
+        {s.pings.length > 0 && (
+          <Box flexDirection="column">
+            <Text weight="semibold">Последние пинги</Text>
+            {s.pings.slice(-HISTORY_SHOWN).map(p => <Text dimColor tabular>{pingLine(p)}</Text>)}
           </Box>
         )}
       </Box>
