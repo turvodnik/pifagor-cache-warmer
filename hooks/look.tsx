@@ -2,7 +2,7 @@
 // what a person types. The hooks module works the figures out and draws with these.
 import type { Color, Elements } from 'claude-code'
 
-import type { KeepWarmChoice, KeepWarmDesign, KeepWarmOwn, KeepWarmPalette, KeepWarmPrefs, KeepWarmShare, KeepWarmSmartHours, KeepWarmTotals, KeepWarmUsage } from '../types'
+import type { KeepWarmChoice, KeepWarmDesign, KeepWarmOwn, KeepWarmPalette, KeepWarmPrefs, KeepWarmSmartHours, KeepWarmTotals } from '../types'
 
 const MIN_MS = 60_000
 const HOUR_MS = 60 * MIN_MS
@@ -11,9 +11,7 @@ const DAY_MS = 24 * HOUR_MS
 export const DEFAULT_PREFS: KeepWarmPrefs = {
   design: 'blocks',
   palette: 'traffic',
-  time: true,
   details: true,
-  shares: ['read'],
   sideWidget: true,
   titleStyle: 'bars',
   leadMin: 8,
@@ -156,22 +154,6 @@ export function circleOf(share: number) {
   return CIRCLE_BY_QUARTER[Math.min(quarters, Math.max(1, Math.ceil(share * quarters))) - 1] ?? CIRCLE_COLD
 }
 
-export const SHARES: readonly { id: KeepWarmShare; name: string; short: string; color?: Color }[] = [
-  { id: 'read', name: 'Из кэша', short: 'кэш', color: 'success' },
-  { id: 'written', name: 'Новое', short: 'новое', color: 'warning' },
-  { id: 'fresh', name: 'Мимо кэша', short: 'мимо' },
-]
-
-/** The chosen parts of the last request in percent; the three always add up to 100. */
-export function shareTexts(usage: KeepWarmUsage, chosen: readonly KeepWarmShare[]) {
-  const total = usage ? usage.read + usage.written + usage.fresh : 0
-  if (!usage || total === 0) return []
-  const fresh = Math.round((usage.fresh / total) * 100)
-  const written = Math.min(100 - fresh, Math.round((usage.written / total) * 100))
-  const percent = { read: 100 - written - fresh, written, fresh }
-  return SHARES.filter(part => chosen.includes(part.id)).map(part => ({ text: `${part.short} ${percent[part.id]}%`, color: part.color }))
-}
-
 // A title is plain text: only emoji have colours there, and no round one is drawn smaller than these
 // (16 points in the list's font, measured over every emoji of macOS). The dot without colour takes 4.
 const DOT_ALIVE = '⦁'
@@ -287,9 +269,7 @@ export function readPrefs(value: unknown): KeepWarmPrefs {
   return {
     design: DESIGNS.find(d => d.id === v.design)?.id ?? DEFAULT_PREFS.design,
     palette: PALETTES.find(p => p.id === v.palette)?.id ?? DEFAULT_PREFS.palette,
-    time: typeof v.time === 'boolean' ? v.time : DEFAULT_PREFS.time,
     details: typeof v.details === 'boolean' ? v.details : DEFAULT_PREFS.details,
-    shares: Array.isArray(v.shares) ? SHARES.map(part => part.id).filter(id => (v.shares as unknown[]).includes(id)) : DEFAULT_PREFS.shares,
     sideWidget: typeof v.sideWidget === 'boolean' ? v.sideWidget : DEFAULT_PREFS.sideWidget,
     titleStyle: TITLE_STYLES.find(style => style.id === v.titleStyle)?.id ?? DEFAULT_PREFS.titleStyle,
     leadMin: LEADS.find(l => l === v.leadMin) ?? DEFAULT_PREFS.leadMin,

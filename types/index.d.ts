@@ -12,20 +12,12 @@ export type KeepWarmChoice = 'default' | 'auto' | 'off'
 export type KeepWarmDesign = 'blocks' | 'line' | 'dots' | 'mini'
 export type KeepWarmPalette = 'traffic' | 'heat' | 'calm'
 
-/** Where the input of a request came from: read out of the cache, newly written into it, or sent past it. */
-export type KeepWarmShare = 'read' | 'written' | 'fresh'
-export type KeepWarmUsage = Record<KeepWarmShare, number> | null
-
 /** What the person chose in the settings panel; kept in `$.store` under `prefs`, shared by every session. */
 export type KeepWarmPrefs = {
   design: KeepWarmDesign
   palette: KeepWarmPalette
-  /** Whether the line above the prompt says how long the cache has left. */
-  time: boolean
-  /** Whether that line explains itself: the mode, the next ping, the size. What needs the person's eye shows anyway. */
+  /** Whether the line above the prompt names the details (next ping, size) or only the time and the switch. */
   details: boolean
-  /** Which parts of the last request that line gives in percent. */
-  shares: KeepWarmShare[]
   /** Whether the desktop app's side column gets the small widget by itself. */
   sideWidget: boolean
   /**
@@ -109,8 +101,6 @@ declare module 'claude-code' {
       pings: KeepWarmPing[]
       /** The cache lifetime as last worked out. */
       ttl: KeepWarmTtl
-      /** The tokens of the last request that was not the mod's own ping, by where they came from. */
-      lastUsage: KeepWarmUsage
       /** Tokens the last request sent: what a cold cache would make the next message re-write. */
       contextTokens: number
       /** True while Claude waits on an answer to its question. */

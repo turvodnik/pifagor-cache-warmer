@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { DEFAULT_PREFS, priceOf, readCommand, readOwn, readPrefs, shareTexts, smartOf, TITLE_MARKS, titleMarkOf } from './look'
+import { DEFAULT_PREFS, priceOf, readCommand, readOwn, readPrefs, smartOf, TITLE_MARKS, titleMarkOf } from './look'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -422,7 +422,7 @@ test('метка повторяет остаток кэша: точкой, ст�
   expect(titleMarkOf(DEFAULT_PREFS, 'none', 0, false)).toBe('')
 })
 
-test('метка меняется вместе с кэшем и стоит, пока её не выключат', async ($, on) => {
+test('метка стоит, пока прогрев включён, и меняется вместе с кэшем', async ($, on) => {
   const { clock, seen } = world(on, TUESDAY_NOON)
   // Left by 1.4.0.
   seen.title = '◕ Диалог'
@@ -448,55 +448,8 @@ test('метка меняется вместе с кэшем и стоит, по
   await clock.advance(4 * HOUR)
   expect(seen.title).toBe('⚪ Диалог')
   await command($, 'выкл')
-  await talk($, 't2')
-  await clock.advance(MIN)
-  expect(seen.title).toBe('🟠 Диалог')
-  await ui.press({ key: 'switch-title' })
   expect(seen.title).toBe('Диалог')
   await ui.unmount()
-})
-
-test('проценты последнего запроса в сумме дают 100', () => {
-  const texts = (read: number, written: number, fresh: number) => shareTexts({ read, written, fresh }, ['read', 'written', 'fresh']).map(p => p.text)
-  expect(texts(940, 50, 10)).toEqual(['кэш 94%', 'новое 5%', 'мимо 1%'])
-  expect(texts(0, 995, 5)).toEqual(['кэш 0%', 'новое 99%', 'мимо 1%'])
-  expect(shareTexts({ read: 1, written: 0, fresh: 0 }, [])).toEqual([])
-  expect(shareTexts(null, ['read'])).toEqual([])
-  expect(readPrefs({ shares: ['fresh', 'read', 'чужое'] }).shares).toEqual(['read', 'fresh'])
-})
-
-test('строка: время, пояснение и проценты включаются отдельно, отсчёт идёт и без прогрева', async ($, on) => {
-  const { clock, seen } = world(on, TUESDAY_NOON)
-  await start($)
-  await command($, 'все выкл')
-  for (const surface of SURFACES) {
-    await talk($, `t-${surface}`)
-    const band = await $.ui.mount({ ...BAND, surface })
-    await clock.advance(20 * MIN)
-    expect(await shown(band)).toContain('40 мин')
-    expect(await shown(band)).toContain('кэш 100%')
-    expect(await shown(band)).toContain('прогрев выключен')
-    expect(seen.title).toBe('⣷ Диалог')
-    const ui = await $.ui.mount({ ...PANEL, surface })
-    await ui.press({ key: 'tab-look' })
-    await ui.press({ key: 'share-written' })
-    expect(await shown(band)).toContain('кэш 100% | новое 0%')
-    await ui.press({ key: 'share-read' })
-    await ui.press({ key: 'share-written' })
-    await ui.press({ key: 'switch-details' })
-    await ui.press({ key: 'switch-time' })
-    // Only the circle and the scale are left, still in colour, and the buttons.
-    expect(await shown(band)).not.toMatch(/мин|кэш|новое|прогрев/)
-    await ui.press({ key: 'switch-time' })
-    await clock.advance(50 * MIN)
-    expect(await shown(band)).toContain('остыл в 1')
-    expect(seen.title).toBe('⡇ Диалог')
-    await ui.press({ key: 'share-read' })
-    await ui.press({ key: 'switch-details' })
-    await ui.press({ key: 'tab-session' })
-    await ui.unmount()
-    await band.unmount()
-  }
 })
 
 test('название, которое набрал человек, «Авто» не трогает, а ручной прогрев помечает один раз', async ($, on) => {
@@ -549,18 +502,4 @@ test('виджет живёт отдельно от панели, закрыты
   await ui.press({ key: 'switch-widget' })
   expect([...panes.keys()]).toEqual(['keepwarm-widget'])
   await ui.unmount()
-})
-
-test('строка на месте, когда в памяти сессии настройки прошлой версии', async ($, on) => {
-  world(on, TUESDAY_NOON)
-  const { time: _time, shares: _shares, ...old } = DEFAULT_PREFS
-  // Right after /reload-plugins the line is drawn before the store is read again.
-  on('state.get', { plugin: 'pifagor-cache-warmer', key: 'prefs' }, () => ({ value: { value: old as typeof DEFAULT_PREFS, version: 1 } }))
-  on('state.get', { plugin: 'pifagor-cache-warmer', key: 'lastUsage' }, () => ({ value: { value: { read: 98, written: 1, fresh: 1 }, version: 1 } }))
-  const band = await $.ui.mount({ ...BAND, surface: 'desktop' })
-  const text = await shown(band)
-  expect(text).toContain('кэша пока нет')
-  expect(text).toContain('кэш 98%')
-  expect(text).not.toContain('не нарисовалась')
-  await band.unmount()
 })

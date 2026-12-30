@@ -3,7 +3,7 @@ import type { EngineInterface, ModelUsage, Register, SessionUsage } from 'claude
 import type { KeepWarmChoice, KeepWarmOwn, KeepWarmPing, KeepWarmPrefs, KeepWarmSaved, KeepWarmTotals, KeepWarmTtl } from '../types'
 import {
   circleOf, clampHours, clockTime, colorOf, DEFAULT_PREFS, DESIGNS, fit, LEADS, MAX_HOURS, MODES, MOOD_TITLE, moodOf, PALETTES, pingCount, pingsOf, priceOf,
-  readCommand, readOwn, readPrefs, readTotals, scale, scaleCells, SHARES, shareTexts, SMART_HOURS, SMART_NAME, SMART_PINGS, SMART_SIZES, smartOf, span, TITLE_MARKS, TITLE_STYLES, titleMarkOf, tokens,
+  readCommand, readOwn, readPrefs, readTotals, scale, scaleCells, SMART_HOURS, SMART_NAME, SMART_PINGS, SMART_SIZES, smartOf, span, TITLE_MARKS, TITLE_STYLES, titleMarkOf, tokens,
 } from './look'
 import type { Mode } from './look'
 
@@ -62,10 +62,9 @@ const WIDGET = 'keepwarm-widget'
 const PANE_TITLE = 'Пифагор Кэш Вармер'
 const PANE_COLUMNS = 50
 const PANE_ROWS = 28
-// The session's title in the app's list starts with a mark that shows how much of the cache's life is
-// left (`titleMarkOf`), whether or not keep-warm is on. The app asks before changing a title you typed
-// yourself, so such a title gets the mark only when you switch keep-warm on by hand; titles the app
-// generated change without asking.
+// While keep-warm is on, by hand or automatic, the session's title in the app's list starts with a mark
+// that shows how much of the cache's life is left (`titleMarkOf`). The app asks before changing a title
+// you typed yourself; titles it generated change without asking.
 // The userConfig key in plugin.json that switches the title mark off.
 const TITLE_MARK_OPTION = 'title_mark'
 // The userConfig key in plugin.json that turns keep-warm on in every new session.
@@ -140,7 +139,6 @@ const WIDGET_CLOSED = { plugin: 'pifagor-cache-warmer', key: 'widgetClosed' } as
 const NOW = { plugin: 'pifagor-cache-warmer', key: 'now' } as const
 const PINGS = { plugin: 'pifagor-cache-warmer', key: 'pings' } as const
 const TTL = { plugin: 'pifagor-cache-warmer', key: 'ttl' } as const
-const LAST_USAGE = { plugin: 'pifagor-cache-warmer', key: 'lastUsage' } as const
 const CONTEXT = { plugin: 'pifagor-cache-warmer', key: 'contextTokens' } as const
 const WAITING = { plugin: 'pifagor-cache-warmer', key: 'isWaiting' } as const
 const SAW_RESPONSE = { plugin: 'pifagor-cache-warmer', key: 'sawResponse' } as const
@@ -164,7 +162,6 @@ const NEARLY_FULL = { plugin: 'pifagor-cache-warmer', key: 'nearlyFull' } as con
 // `isFirstRequest`: the first request after a start says nothing about the cache's length.
 // `markedFor`, `hadWidget`: what the last check saw, so the title and the widget follow a change.
 // `mark`: the title mark last worked out.
-// `band`, `bandSaved`: how the app last asked for the line above the prompt, and what of it the store has.
 // `titleRefused`: the app or the person turned the last rename down: not asked again until the next switch.
 const live: {
   storeKey: string
@@ -182,8 +179,6 @@ const live: {
   answersWithoutPlan: number
   roomChecked: boolean
   titleRefused: boolean
-  band: Record<string, string | number | boolean>
-  bandSaved: string
   markedFor: string
   mark: string
   hadWidget: boolean | undefined
@@ -203,8 +198,6 @@ const live: {
   answersWithoutPlan: 0,
   roomChecked: false,
   titleRefused: false,
-  band: {},
-  bandSaved: '',
   markedFor: '',
   mark: '',
   hadWidget: undefined,
@@ -394,7 +387,6 @@ async function startOver($: EngineInterface) {
   await $.state.set(PINGS, [])
   await $.state.set(SAW_RESPONSE, false)
   await $.state.set(CONTEXT, 0)
-  await $.state.set(LAST_USAGE, null)
   await $.state.set(PING_ERROR, '')
   await $.state.set(NOW, await $.clock.now())
   live.roomChecked = false
@@ -408,7 +400,7 @@ async function startOver($: EngineInterface) {
 // the mark). Outside the desktop app there are no session tools and nothing is marked.
 async function syncTitle($: EngineInterface, isForced = true) {
   const s = await snapshot($)
-  const isMarked = live.titleMark && !(s.ttl && s.ttl.ms < KEEP_WARM_MIN_TTL_MS)
+  const isMarked = live.titleMark && s.mode !== 'off' && !(s.ttl && s.ttl.ms < KEEP_WARM_MIN_TTL_MS)
   // Until the first answer the app may still be naming the session, and a reopened one keeps its mark.
   if (isMarked && (s.last === 0 || (!s.isOn && s.smart === 'start'))) return
   const mark = isMarked ? titleMarkOf(s.prefs, s.mood, s.share, s.isGuarded) : ''
@@ -421,13 +413,14 @@ async function syncTitle($: EngineInterface, isForced = true) {
     if (!match) note = mark && `Приложение не назвало сессию${found.deny ? `: ${found.deny}` : '.'}`
     else {
       const title: string = JSON.parse(`"${match[1]}"`)
-      // A typed title gets one mark, which then stays as it is until keep-warm is off: each change is a question.
-      const isTyped = !FREE_TITLE.test(found.text ?? '')
-      if (isTyped && s.isOn && mark && TITLE_MARKS.test(title)) return
-      const wanted = (isTyped && !s.isOn ? '' : mark) + title.replace(TITLE_MARKS, '')
-      if (isTyped && !s.isOn && mark) note = 'Это название набрали вы. Мод ставит метку, только когда вы сами включаете прогрев.'
-      if (title !== wanted && live.titleRefused) return
-      if (title !== wanted) {
+      const wanted = mark + title.replace(TITLE_MARKS, '')
+      // A typed title raises the app's question at each change: it gets one mark, when the person switches
+      // keep-warm on by hand, and that mark then stays as it is until keep-warm is off.
+      const isTyped = mark !== '' && !FREE_TITLE.test(found.text ?? '')
+      if (isTyped && TITLE_MARKS.test(title)) return
+      if (title !== wanted && isTyped && !s.isOn) note = 'Это название набрали вы, «Авто» его не меняет.'
+      else if (title !== wanted && live.titleRefused) return
+      else if (title !== wanted) {
         const renamed = await $.tool.call({ tool: SET_TITLE_TOOL, session_id: 'self', title: wanted })
         live.titleRefused = Boolean(renamed.deny)
         if (renamed.deny) note = `Приложение не дало переименовать: ${renamed.deny}`
@@ -525,16 +518,8 @@ async function visiblePing($: EngineInterface, startedAt: number) {
   }
 }
 
-const BAND_KEY = 'band-check'
-
 async function tick($: EngineInterface) {
   const t = await $.clock.now()
-  // Why the line is missing where it is: a render hook may not write, so what it saw is stored here.
-  const band = JSON.stringify(live.band)
-  if (live.bandSaved !== band) {
-    live.bandSaved = band
-    await $.store.set(BAND_KEY, { at: t, session: live.storeKey, ...live.band })
-  }
   const { sideWidget, palette, titleStyle } = await loadPrefs($)
   await obeyAll($)
   if (live.hadWidget !== sideWidget) {
@@ -660,9 +645,8 @@ async function setPrefs($: EngineInterface, change: Partial<KeepWarmPrefs>) {
 }
 
 // The settings in force in this session: the shared ones, with its own over them.
-// `readPrefs`: after /reload-plugins the session still holds what the version before stored, without the newer settings.
 async function prefsHere($: EngineInterface) {
-  const shared = readPrefs((await $.state.get(PREFS)).value)
+  const { value: shared = DEFAULT_PREFS } = await $.state.get(PREFS)
   const { value: own = {} } = await $.state.get(OWN)
   return { ...shared, ...own }
 }
@@ -741,14 +725,13 @@ async function snapshot($: EngineInterface) {
   const { value: sawResponse = false } = await $.state.get(SAW_RESPONSE)
   const { value: pingError = '' } = await $.state.get(PING_ERROR)
   const { value: nearlyFull = false } = await $.state.get(NEARLY_FULL)
-  const shared = readPrefs((await $.state.get(PREFS)).value)
+  const { value: shared = DEFAULT_PREFS } = await $.state.get(PREFS)
   const { value: own = {} } = await $.state.get(OWN)
   const prefs = await prefsHere($)
   const { value: totals = readTotals(undefined) } = await $.state.get(TOTALS)
   const { value: choice = 'default' } = await $.state.get(CHOICE)
   const { value: lastUse = 0 } = await $.state.get(LAST_USE)
   const { value: isPanelOpen = false } = await $.state.get(PANEL_OPEN)
-  const { value: lastUsage = null } = await $.state.get(LAST_USAGE)
 
   const leadMs = prefs.leadMin * 60_000
   const t = Math.max(now, last)
@@ -809,7 +792,7 @@ async function snapshot($: EngineInterface) {
   const pingEvery = ttlMs - leadMs
   const autoUntil = lastUse + prefs.smartPings * pingEvery + ttlMs
 
-  return { isOn, mode, isOwnMode, shared, own, smart, hours, isAutoNext, pingEvery, autoUntil, isPanelOpen, totals, now: t, stopAt, pings, ttl, contextTokens, isNextVisible, prefs, isGuarded, expiresAt, isWarm, share, mood, color, canToggle, status, main, until, nextPing, alerts, details, last, lastUsage }
+  return { isOn, mode, isOwnMode, shared, own, smart, hours, isAutoNext, pingEvery, autoUntil, isPanelOpen, totals, now: t, stopAt, pings, ttl, contextTokens, isNextVisible, prefs, isGuarded, expiresAt, isWarm, share, mood, color, canToggle, status, main, until, nextPing, alerts, details, last }
 }
 
 const TTL_REASON = { subscription: 'подписка', api: 'API-ключ', overage: 'лимит плана исчерпан', setting: 'ваши настройки', observed: 'остывал раньше срока' } as const
@@ -1027,7 +1010,6 @@ export const register: Register = (on, options) => {
     } else if (e.turnId !== live.pingTurnId) {
       await countReturn($, t, u)
       await $.state.set(LAST_USE, t)
-      await $.state.set(LAST_USAGE, { read: u.cache_read_input_tokens, written: u.cache_creation_input_tokens, fresh: u.input_tokens })
     }
     // Not the first request after a start: a restart can change the prompt itself (a new
     // Claude Code version), which re-writes the cache whatever the gap, so it proves nothing.
@@ -1106,7 +1088,6 @@ export const register: Register = (on, options) => {
   // The line above the prompt. Nothing wraps: the time and the buttons keep their size, and only the
   // details that fit are drawn.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
-    live.band = { surface: e.surface, columns: e.props.bodyColumns, hasSurvey: e.props.hasSurvey, isCollapsed: e.props.isCollapsed }
     if (e.props.hasSurvey) return next(e)
 
     const { Box, Button, Text } = $.ui.resolve(e)
@@ -1118,33 +1099,19 @@ export const register: Register = (on, options) => {
     const toggle = s.mode === 'off' ? 'Включить' : 'Выключить'
     const settings = s.isPanelOpen ? 'Закрыть' : 'Настройки'
     const buttons = [...(s.canToggle ? [toggle] : []), ...(hasSettings ? [settings] : [])]
-    const { time: hasTime, details: hasNotes } = s.prefs
-    const fixed = 2 + scaleCells(s.prefs.design, cells) + DETAIL_GAP + (hasTime ? s.main.length + s.until.length : 0)
+    const fixed = 1 + DETAIL_GAP + scaleCells(s.prefs.design, cells) + DETAIL_GAP + s.main.length + s.until.length
     const room = columns - fixed - buttons.reduce((n, label) => n + label.length + 5, 0)
-    // The percentages leave room for the first thing that needs the person's eye.
-    const parts = shareTexts(s.lastUsage, s.prefs.shares)
-    const shares = parts.slice(0, fit(parts.map(p => p.text), room - (s.alerts[0] ? s.alerts[0].length + 5 : 0)).length)
-    const notes = fit([...(hasNotes ? [s.status] : []), ...s.alerts, ...(hasNotes ? s.details : [])], room - shares.reduce((n, p) => n + p.text.length + 1, 0))
-    const status = hasNotes ? notes.shift() : undefined
+    const [status, ...notes] = fit([s.status, ...s.alerts, ...(s.prefs.details ? s.details : [])], room)
 
     return (
       <Box alignItems="center" flexWrap="nowrap" columnGap={DETAIL_GAP}>
         <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" flexWrap="nowrap" alignItems="center" columnGap={DETAIL_GAP}>
-          <Box flexShrink={0} alignItems="center" columnGap={1}>
-            {s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>}
-            {cells > 0 && s.prefs.design !== 'mini' && scale({ Box, Text }, { design: s.prefs.design, share: s.share, color: s.color, cells, isTerminal })}
+          <Box flexShrink={0}>{s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>}</Box>
+          {cells > 0 && s.prefs.design !== 'mini' && scale({ Box, Text }, { design: s.prefs.design, share: s.share, color: s.color, cells, isTerminal })}
+          <Box flexShrink={0}>
+            <Text bold tabular>{s.main}</Text>
+            <Text dimColor tabular>{s.until}</Text>
           </Box>
-          {hasTime && (
-            <Box flexShrink={0}>
-              <Text bold tabular>{s.main}</Text>
-              <Text dimColor tabular>{s.until}</Text>
-            </Box>
-          )}
-          {shares.length > 0 && (
-            <Box flexShrink={0} columnGap={1}>
-              {shares.map(p => (p.color && s.isWarm ? <Text color={p.color} tabular>{p.text}</Text> : <Text dimColor tabular>{p.text}</Text>))}
-            </Box>
-          )}
           {status && (
             <Box flexShrink={0}>{s.isGuarded ? <Text color="success">{status}</Text> : s.isOn ? <Text color="warning">{status}</Text> : <Text dimColor>{status}</Text>}</Box>
           )}
@@ -1156,16 +1123,6 @@ export const register: Register = (on, options) => {
           {s.canToggle && <Button key="toggle" label={toggle} onPress={() => (s.mode === 'off' ? switchOn($) : chooseMode($, 'off'))} />}
           {hasSettings && <Button key="settings" label={settings} dimColor onPress={() => togglePanel($)} />}
         </Box>
-      </Box>
-    )
-  }).catch(($, e, next) => {
-    const { Box, Button, Text } = $.ui.resolve(e)
-    const reason = next.error.message ?? next.error.kind
-    live.band = { ...live.band, error: reason }
-    return (
-      <Box columnGap={DETAIL_GAP}>
-        <Text color="warning">Прогрев кэша: строка не нарисовалась ({reason.slice(0, 80)})</Text>
-        <Button key="settings" label="Настройки" onPress={() => togglePanel($)} />
       </Box>
     )
   })
@@ -1203,23 +1160,11 @@ export const register: Register = (on, options) => {
       ['Следующий пинг', s.nextPing ? `в ${s.nextPing}` : 'не будет'],
       ...(s.contextTokens > 0 ? [['Размер диалога', `${tokens(s.contextTokens)} токенов`] as [string, string]] : []),
     ]
-    const lineToggles = [
-      { key: 'time', name: 'Время', hint: 'Сколько осталось до сброса кэша', isOn: s.prefs.time, flip: () => setPrefs($, { time: !s.prefs.time }) },
-      { key: 'details', name: 'Пояснение', hint: 'Режим, время пинга, размер', isOn: s.prefs.details, flip: () => setPrefs($, { details: !s.prefs.details }) },
-    ]
     const toggles = [
+      { key: 'details', name: 'Подробности в строке', hint: 'Над полем ввода: время пинга, счётчик, размер', isOn: s.prefs.details, flip: () => setPrefs($, { details: !s.prefs.details }) },
       { key: 'widget', name: 'Виджет сбоку', hint: 'В правой колонке приложения', isOn: s.prefs.sideWidget, flip: () => setWidget($, !s.prefs.sideWidget) },
-      { key: 'title', name: 'Метка в списке сессий', hint: titleNote && !isTerminal ? titleNote : 'Сколько осталось кэшу', isOn: hasTitleMark, flip: () => setTitleMark($, !hasTitleMark) },
+      { key: 'title', name: 'Метка в списке сессий', hint: titleNote && !isTerminal ? titleNote : 'Сколько осталось кэшу, пока прогрев включён', isOn: hasTitleMark, flip: () => setTitleMark($, !hasTitleMark) },
     ]
-    const switchRow = (row: (typeof toggles)[number]) => (
-      <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>
-        <Box flexDirection="column" flexShrink={1}>
-          <Text>{row.name}</Text>
-          <Text dimColor size="footnote">{row.hint}</Text>
-        </Box>
-        <Button key={`switch-${row.key}`} label={row.isOn ? 'Вкл' : 'Выкл'} variant={row.isOn ? 'primary' : 'secondary'} onPress={() => row.flip()} />
-      </Box>
-    )
 
     const { value: tab = 'session' } = await $.state.get(PANEL_TAB)
     const isAll = tab === 'all'
@@ -1380,21 +1325,16 @@ export const register: Register = (on, options) => {
         </Box>
 
         <Box flexDirection="column" gap="xs">
-          <Text weight="semibold">Строка над полем ввода</Text>
-          {lineToggles.map(switchRow)}
-          <Text>Проценты последнего запроса</Text>
-          <Box gap="xs" flexWrap="wrap">
-            {SHARES.map(part => {
-              const isShown = s.shared.shares.includes(part.id)
-              const shares = isShown ? s.shared.shares.filter(id => id !== part.id) : [...s.shared.shares, part.id]
-              return <Button key={`share-${part.id}`} label={isShown ? `✓ ${part.name}` : part.name} variant={isShown ? 'primary' : 'secondary'} onPress={() => setPrefs($, { shares })} />
-            })}
-          </Box>
-        </Box>
-
-        <Box flexDirection="column" gap="xs">
-          <Text weight="semibold">Сбоку</Text>
-          {toggles.map(switchRow)}
+          <Text weight="semibold">Показывать</Text>
+          {toggles.map(row => (
+            <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>
+              <Box flexDirection="column" flexShrink={1}>
+                <Text>{row.name}</Text>
+                <Text dimColor size="footnote">{row.hint}</Text>
+              </Box>
+              <Button key={`switch-${row.key}`} label={row.isOn ? 'Вкл' : 'Выкл'} variant={row.isOn ? 'primary' : 'secondary'} onPress={() => row.flip()} />
+            </Box>
+          ))}
           {hasTitleMark && (
             <Box gap="xs" flexWrap="wrap">
               {TITLE_STYLES.map(style => {
