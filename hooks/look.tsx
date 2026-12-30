@@ -13,7 +13,7 @@ export const DEFAULT_PREFS: KeepWarmPrefs = {
   palette: 'traffic',
   details: true,
   sideWidget: true,
-  titleStyle: 'dot',
+  titleStyle: 'bars',
   leadMin: 8,
   timerHours: 3,
   smart: true,
