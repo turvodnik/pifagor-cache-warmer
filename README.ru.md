@@ -5,7 +5,7 @@
 Мод для Claude Code. Показывает, сколько ещё проживёт кэш диалога, и греет его, пока вас нет. Работает в приложении Claude (вкладка Code) и в терминале. Для чатов приложения [Orca](https://github.com/stablyai/orca) есть отдельный плагин, [Пифагор Кэш для Орки](https://github.com/turvodnik/pifagor-cache-orca).
 
 ```
-◕ ▰▰▰▰▰▰▰▱▱▱  42 мин до 13:00  кэш 100%  авто: греет · пинг в 12:52 · в кэше 412 тыс.  [Выключить] ⚙
+◕ ▮▮▮▮▮▮▮▯▯▯  42 мин до 13:00  кэш 100%  авто: греет · пинг в 12:52 · в кэше 412 тыс.  [Выключить] ⚙
 ```
 
 Сделан на основе мода [Cache Keep-Warm](https://github.com/andreichiritescu/claude-code-cache-keep-warm), автор AndreiC81. Исходное описание лежит в [README.original.md](README.original.md).

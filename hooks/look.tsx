@@ -198,15 +198,21 @@ export function titleMarkOf(prefs: KeepWarmPrefs, mood: Mood, share: number, isG
   return `${TITLE_COLORS[prefs.palette][mood]} `
 }
 
+// Both signs of a pair have to come from one font. On macOS ▰ is Menlo's and ▱ is not, so the empty
+// ones were larger and stood higher (measured, 1.8.1); ▮ ▯ are both Menlo's.
 const GLYPHS: Record<'blocks' | 'line' | 'dots', readonly [string, string]> = {
-  blocks: ['▰', '▱'],
+  blocks: ['▮', '▯'],
   line: ['━', '─'],
   dots: ['●', '○'],
 }
 
+// In the app a block is a Box one cell wide: any two are the same size and stand on the circle's centre.
+const BLOCK_GAP = 0.4
+const BLOCK_HEIGHT = 0.3
+
 type Draw = Pick<Elements['desktop'], 'Box' | 'Text'>
 
-/** The scale in the chosen design. `line` is a real bar where the surface draws one, characters on the terminal. */
+/** The scale in the chosen design. `line` and `blocks` are drawn shapes where the surface has them, characters on the terminal. */
 export function scale(
   { Box, Text }: Draw,
   look: { design: KeepWarmDesign; share: number; color: Color | undefined; cells: number; isTerminal: boolean },
@@ -221,8 +227,17 @@ export function scale(
       </Box>
     )
   }
-  const [full, empty] = GLYPHS[design]
   const filled = part > 0 ? Math.max(1, Math.ceil(part * cells)) : 0
+  if (design === 'blocks' && !isTerminal) {
+    return (
+      <Box flexShrink={0} flexWrap="nowrap" alignItems="center" columnGap={BLOCK_GAP}>
+        {Array.from({ length: cells }, (_, i) => (
+          <Box width={1} height={BLOCK_HEIGHT} flexShrink={0} backgroundColor={i < filled ? (color ?? 'inactive') : 'promptBorder'} />
+        ))}
+      </Box>
+    )
+  }
+  const [full, empty] = GLYPHS[design]
   return (
     <Box flexShrink={0}>
       {color ? <Text color={color}>{full.repeat(filled)}</Text> : <Text dimColor>{full.repeat(filled)}</Text>}
@@ -232,8 +247,9 @@ export function scale(
 }
 
 /** Cells the scale takes in the line, so the details can be fitted beside it. */
-export function scaleCells(design: KeepWarmDesign, cells: number) {
-  return design === 'mini' ? 0 : cells
+export function scaleCells(design: KeepWarmDesign, cells: number, isTerminal: boolean) {
+  if (design === 'mini') return 0
+  return design === 'blocks' && !isTerminal ? Math.ceil(cells * (1 + BLOCK_GAP)) : cells
 }
 
 export function clockTime(ms: number) {

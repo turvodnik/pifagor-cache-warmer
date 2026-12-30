@@ -1,7 +1,7 @@
 {
   "name": "pifagor-cache-warmer",
   "displayName": "Pifagor Cache Warmer",
-  "version": "1.8.0",
+  "version": "1.8.1",
   "description": "Shows how long the conversation's prompt cache has left and keeps it warm while you are away. In English and Russian. Based on Cache Keep-Warm by AndreiC81. | Показывает, сколько ещё проживёт кэш диалога, и греет его, пока вас нет",
   "author": {
     "name": "Pifagor Studio",

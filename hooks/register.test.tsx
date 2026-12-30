@@ -343,7 +343,12 @@ test('вкладки «Вид» и «Все сессии» меняют вид, 
     await ui.press({ key: 'design-mini' })
     expect(await shown(band)).not.toContain('●●●')
     await ui.press({ key: 'design-blocks' })
-    expect(await shown(band)).toContain('▰▰▰')
+    if (surface === 'terminal') expect(await shown(band)).toContain('▮▮▮')
+    else {
+      expect(await shown(band)).not.toContain('●●●')
+      const boxes = await band.findAll({ type: 'Box' })
+      expect(boxes.filter(box => box.props.width === 1 && box.props.height === 0.3).length).toBeGreaterThan(5)
+    }
     await ui.press({ key: 'palette-heat' })
     expect((await ui.find({ key: 'design-blocks' }))?.text).toContain('Блоки ✓')
     expect((await ui.find({ key: 'palette-heat' }))?.text).toContain('Выбрано')

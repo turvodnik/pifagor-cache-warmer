@@ -1419,7 +1419,7 @@ export const register: Register = (on, options) => {
     const toggle = s.mode === 'off' ? say('Включить', 'Turn on') : say('Выключить', 'Turn off')
     const buttons = [...(s.canToggle ? [toggle] : []), ...(hasSettings ? [CROSS] : [])]
     const { time: hasTime, details: hasNotes } = s.prefs
-    const fixed = 2 + scaleCells(s.prefs.design, cells) + LINE_GAP + (hasTime ? s.main.length + s.until.length : 0)
+    const fixed = 2 + scaleCells(s.prefs.design, cells, isTerminal) + LINE_GAP + (hasTime ? s.main.length + s.until.length : 0)
     const room = columns - fixed - buttons.reduce((n, label) => n + label.length + 5, 0)
     // The percentages leave room for the mode and the first thing that needs the person's eye.
     const parts = shareTexts(s.lastUsage, s.prefs.shares)
@@ -1484,7 +1484,9 @@ export const register: Register = (on, options) => {
     const isTerminal = e.surface === 'terminal'
     const circle = s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>
     const statusText = s.isGuarded ? <Text color="success">{s.status}</Text> : s.isOn ? <Text color="warning">{s.status}</Text> : <Text dimColor>{s.status}</Text>
-    const cells = Math.min(PANEL_CELLS, Math.max(NARROW_CELLS, e.props.bodyColumns - 4))
+    const wide = Math.min(PANEL_CELLS, Math.max(NARROW_CELLS, e.props.bodyColumns - 4))
+    // Drawn blocks have gaps between them: fewer of them take the same width.
+    const cells = Math.floor((wide * wide) / Math.max(wide, scaleCells(s.prefs.design, wide, isTerminal)))
     const bar = scale({ Box, Text }, { design: s.prefs.design === 'mini' ? 'line' : s.prefs.design, share: s.share, color: s.color, cells, isTerminal })
 
     if (e.props.placement === 'widget') {

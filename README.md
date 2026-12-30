@@ -5,7 +5,7 @@ English | [Русский](README.ru.md)
 A Claude Code mod that shows how long the prompt cache of your conversation has left, and keeps that cache warm while you are away. It works in the Claude desktop app (the Code tab) and in the terminal. For the chats of the [Orca](https://github.com/stablyai/orca) app there is a companion plugin, [Pifagor Cache for Orca](https://github.com/turvodnik/pifagor-cache-orca).
 
 ```
-◕ ▰▰▰▰▰▰▰▱▱▱  42 min until 13:00  cache 100%  auto: keeping warm · ping at 12:52 · 412k cached  [Turn off] ⚙
+◕ ▮▮▮▮▮▮▮▯▯▯  42 min until 13:00  cache 100%  auto: keeping warm · ping at 12:52 · 412k cached  [Turn off] ⚙
 ```
 
 It is based on [Cache Keep-Warm](https://github.com/andreichiritescu/claude-code-cache-keep-warm) by AndreiC81. The original description is in [README.original.md](README.original.md).
