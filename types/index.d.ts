@@ -1,9 +1,12 @@
 /**
  * What the mod remembers per session id in `$.store`, so a relaunch keeps it. `ttl` is the cache
  * length in effect when it was saved (absent before 1.0.3); `savedAt` when it was saved, which
- * ages the entry for the weekly clean-up (absent before 1.0.4).
+ * ages the entry for the weekly clean-up (absent before 1.0.4). `isMuted` is 1.1.0's word for the choice "off".
  */
-export type KeepWarmSaved = { lastRequestAt: number; keepWarm: boolean; stopAt: number; ttl?: KeepWarmTtl; savedAt?: number; onSince?: number; isMuted?: boolean }
+export type KeepWarmSaved = { lastRequestAt: number; keepWarm: boolean; stopAt: number; ttl?: KeepWarmTtl; savedAt?: number; onSince?: number; choice?: KeepWarmChoice; isMuted?: boolean }
+
+/** What a session does while it is not kept warm by hand: `default` follows the person's setting for every session. */
+export type KeepWarmChoice = 'default' | 'auto' | 'off'
 
 /** How the cache's life is drawn, and in which colours. */
 export type KeepWarmDesign = 'blocks' | 'line' | 'dots' | 'mini'
@@ -17,11 +20,19 @@ export type KeepWarmPrefs = {
   details: boolean
   /** Whether the desktop app's side column gets the small widget by itself. */
   sideWidget: boolean
-  /** Whether long conversations are kept warm by themselves through short daytime breaks. */
+  /** How many minutes before the cache's end the ping goes out. */
+  leadMin: number
+  /** The hours last picked for "for a time", 1 to 24. */
+  timerHours: number
+  /** What the line's "on" button turns on: the mode last picked. */
+  onMode: 'auto' | 'timer' | 'open'
+  /** Whether sessions with no choice of their own are in the automatic mode. */
   smart: boolean
   smartHours: KeepWarmSmartHours
-  /** How many pings the smart mode spends on one absence. */
-  smartPings: 1 | 2 | 3
+  /** How many pings the automatic mode spends on one absence. */
+  smartPings: number
+  /** The automatic mode leaves conversations smaller than this many tokens alone. */
+  smartMin: number
 }
 
 export type KeepWarmSmartHours = 'workdays' | 'days' | 'always'
@@ -59,8 +70,10 @@ declare module 'claude-code' {
       titleMark: boolean
       /** The sums over every session, as last read from the store. */
       totals: KeepWarmTotals
-      /** True once the person stopped keep-warm here by hand: the smart mode leaves the session alone. */
-      isMuted: boolean
+      /** What this session does while it is not kept warm by hand. */
+      choice: KeepWarmChoice
+      /** Whether the settings panel is open (the small widget is not the panel). */
+      panelOpen: boolean
       /** When the conversation was last really used, the mod's own pings apart (ms since epoch); 0 = not in this run. */
       lastUse: number
       /** True once the person closed the side widget by hand: this session does not open it again by itself. */

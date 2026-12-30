@@ -2,7 +2,7 @@
 // what a person types. The hooks module works the figures out and draws with these.
 import type { Color, Elements } from 'claude-code'
 
-import type { KeepWarmDesign, KeepWarmPalette, KeepWarmPrefs, KeepWarmSmartHours, KeepWarmTotals } from '../types'
+import type { KeepWarmChoice, KeepWarmDesign, KeepWarmPalette, KeepWarmPrefs, KeepWarmSmartHours, KeepWarmTotals } from '../types'
 
 const MIN_MS = 60_000
 const HOUR_MS = 60 * MIN_MS
@@ -13,15 +13,48 @@ export const DEFAULT_PREFS: KeepWarmPrefs = {
   palette: 'traffic',
   details: true,
   sideWidget: true,
+  leadMin: 8,
+  timerHours: 3,
+  onMode: 'timer',
   smart: true,
   smartHours: 'workdays',
   smartPings: 2,
+  smartMin: 200_000,
 }
 
-// The smart mode's defaults come from measuring real sessions (60 days, December 2026): away for
+/** What a session does: exactly one of these at a time. */
+export type Mode = 'off' | 'auto' | 'timer' | 'open'
+
+export const MODES: readonly { id: Mode; name: string }[] = [
+  { id: 'off', name: 'Выкл' },
+  { id: 'auto', name: 'Авто' },
+  { id: 'timer', name: 'На время' },
+  { id: 'open', name: 'Без срока' },
+]
+
+export const MAX_HOURS = 24
+
+export function clampHours(hours: number) {
+  return Math.min(MAX_HOURS, Math.max(1, Math.round(hours)))
+}
+
+/** How long before the cache's end the ping may go out: late enough to be rare, early enough to retry. */
+export const LEADS: readonly number[] = [5, 8, 10, 15, 20]
+
+/** Pings against one re-write of the whole conversation: a read costs 0.1, a write 2 instead of that read. */
+const PINGS_PER_REWRITE = 19
+
+export function priceOf(pings: number) {
+  const share = Math.round((pings / PINGS_PER_REWRITE) * 100)
+  return pings >= PINGS_PER_REWRITE
+    ? `Цена: до ${pingsOf(pings)}. Невыгодно, записать кэш заново дешевле.`
+    : `Цена: до ${pingsOf(pings)}, это ${share}% от повторной записи кэша.`
+}
+
+// The automatic mode's defaults come from measuring real sessions (60 days, December 2026): away for
 // under three hours is common by day and rare in the evening and at night, a third ping already
-// costs more than it saves, and below this size a re-write is too cheap to be worth a ping.
-export const SMART_MIN_TOKENS = 200_000
+// costs more than it saves, and below 200 thousand tokens a re-write is too cheap to be worth a ping.
+export const SMART_SIZES: readonly number[] = [100_000, 200_000, 300_000, 500_000]
 const DAY_START = 8
 const DAY_END = 20
 
@@ -31,34 +64,27 @@ export const SMART_HOURS: readonly { id: KeepWarmSmartHours; name: string }[] = 
   { id: 'always', name: 'Круглосуточно' },
 ]
 
-/** How long an absence each number of pings covers: a ping every 52 minutes, then the cache's own hour. */
-export const PING_LIMITS: readonly { pings: KeepWarmPrefs['smartPings']; name: string }[] = [
-  { pings: 1, name: 'до 1 ч 50 мин' },
-  { pings: 2, name: 'до 2 ч 40 мин' },
-  { pings: 3, name: 'до 3 ч 30 мин' },
-]
+export const SMART_PINGS: readonly number[] = [1, 2, 3, 4, 5, 6]
 
-/** Whether the smart mode keeps this session warm now, or why not. */
-export type Smart = 'off' | 'muted' | 'start' | 'short' | 'hours' | 'spent' | 'ready'
+/** Whether the automatic mode keeps this session warm now, or why not. */
+export type Smart = 'off' | 'start' | 'short' | 'hours' | 'spent' | 'ready'
 
 export const SMART_NAME: Record<Smart, string> = {
-  off: 'выключен',
-  muted: 'выключен',
-  start: 'авто, после ответа Claude',
-  short: 'авто, диалог короткий',
-  hours: 'авто, сейчас не греет',
-  spent: 'авто, перерыв затянулся',
-  ready: 'авто, греет',
+  off: 'прогрев выключен',
+  start: 'авто: ждёт ответа Claude',
+  short: 'авто: диалог короткий',
+  hours: 'авто: сейчас не греет',
+  spent: 'авто: перерыв затянулся',
+  ready: 'авто: греет',
 }
 
 export function smartOf(
   prefs: KeepWarmPrefs,
-  s: { isMuted: boolean; lastUse: number; contextTokens: number; isNextVisible: boolean; now: number; pingEvery: number },
+  s: { choice: KeepWarmChoice; lastUse: number; contextTokens: number; isNextVisible: boolean; now: number; pingEvery: number },
 ): Smart {
-  if (!prefs.smart) return 'off'
-  if (s.isMuted) return 'muted'
+  if (s.choice === 'off' || (s.choice === 'default' && !prefs.smart)) return 'off'
   if (s.lastUse === 0 || s.isNextVisible) return 'start'
-  if (s.contextTokens < SMART_MIN_TOKENS) return 'short'
+  if (s.contextTokens < prefs.smartMin) return 'short'
   // The hour the person left counts, not the ping's: leaving at 19:30 is still a daytime break.
   const left = new Date(s.lastUse)
   const isDaytime = left.getHours() >= DAY_START && left.getHours() < DAY_END
@@ -194,6 +220,11 @@ export function pingCount(n: number) {
   return ones >= 2 && ones <= 4 && (tens < 12 || tens > 14) ? `${n} пинга` : `${n} пингов`
 }
 
+/** After "до": 1 пинга, 2 пингов. */
+export function pingsOf(n: number) {
+  return n % 10 === 1 && n % 100 !== 11 ? `${n} пинга` : `${n} пингов`
+}
+
 /** The details that fit in `room` cells, in order, each with the " · " before it; the first that does not fit ends the row. */
 export function fit(parts: readonly string[], room: number) {
   const shown: string[] = []
@@ -206,6 +237,8 @@ export function fit(parts: readonly string[], room: number) {
   return shown
 }
 
+const ON_MODES = ['auto', 'timer', 'open'] as const
+
 /** What the store held, whatever an earlier version wrote there. */
 export function readPrefs(value: unknown): KeepWarmPrefs {
   const v = (typeof value === 'object' && value !== null ? value : {}) as Partial<Record<keyof KeepWarmPrefs, unknown>>
@@ -214,9 +247,13 @@ export function readPrefs(value: unknown): KeepWarmPrefs {
     palette: PALETTES.find(p => p.id === v.palette)?.id ?? DEFAULT_PREFS.palette,
     details: typeof v.details === 'boolean' ? v.details : DEFAULT_PREFS.details,
     sideWidget: typeof v.sideWidget === 'boolean' ? v.sideWidget : DEFAULT_PREFS.sideWidget,
+    leadMin: LEADS.find(l => l === v.leadMin) ?? DEFAULT_PREFS.leadMin,
+    timerHours: typeof v.timerHours === 'number' && Number.isFinite(v.timerHours) ? clampHours(v.timerHours) : DEFAULT_PREFS.timerHours,
+    onMode: ON_MODES.find(m => m === v.onMode) ?? DEFAULT_PREFS.onMode,
     smart: typeof v.smart === 'boolean' ? v.smart : DEFAULT_PREFS.smart,
     smartHours: SMART_HOURS.find(h => h.id === v.smartHours)?.id ?? DEFAULT_PREFS.smartHours,
-    smartPings: PING_LIMITS.find(l => l.pings === v.smartPings)?.pings ?? DEFAULT_PREFS.smartPings,
+    smartPings: SMART_PINGS.find(n => n === v.smartPings) ?? DEFAULT_PREFS.smartPings,
+    smartMin: SMART_SIZES.find(n => n === v.smartMin) ?? DEFAULT_PREFS.smartMin,
   }
 }
 
@@ -227,6 +264,7 @@ export function readTotals(value: unknown): KeepWarmTotals {
 }
 
 const ON_WORDS = ['on', 'вкл', 'включи', 'включить', 'греть', 'грей']
+const OPEN_WORDS = ['без срока', 'всегда']
 const OFF_WORDS = ['off', 'выкл', 'выключи', 'выключить', 'стоп', 'stop']
 const STATUS_WORDS = ['', 'status', 'статус']
 const SMART_WORDS = ['auto', 'авто', 'умный']
@@ -241,6 +279,7 @@ export function readCommand(args: string, now: number): Asked {
   const words = args.trim().toLowerCase()
   if (STATUS_WORDS.includes(words)) return { kind: 'status' }
   if (OFF_WORDS.includes(words)) return { kind: 'off' }
+  if (OPEN_WORDS.includes(words)) return { kind: 'on', stopAt: 0 }
   if (SMART_WORDS.includes(words)) return { kind: 'smart' }
   if (PANEL_WORDS.includes(words)) return { kind: 'panel' }
   const [first = '', ...others] = words.split(/\s+/)

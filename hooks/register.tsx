@@ -1,7 +1,11 @@
 import type { EngineInterface, ModelUsage, Register, SessionUsage } from 'claude-code'
 
-import type { KeepWarmPing, KeepWarmPrefs, KeepWarmSaved, KeepWarmTotals, KeepWarmTtl } from '../types'
-import { circleOf, clockTime, colorOf, DEFAULT_PREFS, DESIGNS, fit, MOOD_TITLE, moodOf, PALETTES, pingCount, PING_LIMITS, readCommand, readPrefs, readTotals, scale, scaleCells, SMART_HOURS, SMART_MIN_TOKENS, SMART_NAME, smartOf, span, tokens } from './look'
+import type { KeepWarmChoice, KeepWarmPing, KeepWarmPrefs, KeepWarmSaved, KeepWarmTotals, KeepWarmTtl } from '../types'
+import {
+  circleOf, clampHours, clockTime, colorOf, DEFAULT_PREFS, DESIGNS, fit, LEADS, MAX_HOURS, MODES, MOOD_TITLE, moodOf, PALETTES, pingCount, pingsOf, priceOf,
+  readCommand, readPrefs, readTotals, scale, scaleCells, SMART_HOURS, SMART_NAME, SMART_PINGS, SMART_SIZES, smartOf, span, tokens,
+} from './look'
+import type { Mode } from './look'
 
 const HOUR_MS = 60 * 60_000
 const FIVE_MIN_MS = 5 * 60_000
@@ -16,7 +20,7 @@ const KEEP_WARM_MIN_TTL_MS = 30 * 60_000
 // ping would mean fewer of them, and the lead leaves minutes of retries if the API is busy.
 // The cache's life runs from when a request reaches the server, a moment after the time
 // recorded here, so the real deadline is slightly later than computed.
-const PING_LEAD_MS = 8 * 60_000
+// The person picks the lead in the panel (`leadMin`); 8 minutes unless they do.
 const PING_MARGIN_MS = 60_000
 // After a failed ping, wait this long before trying again inside the window.
 const PING_RETRY_MS = 30_000
@@ -75,9 +79,6 @@ const TOTALS_KEY = 'totals'
 const READ_PRICE = 0.1
 const WRITE_PRICE = 2
 const STORE_TRIES = 5
-// What the switch in the line does: long enough for a meeting or lunch, and it never runs all night.
-const QUICK_MS = 3 * HOUR_MS
-const QUICK_LABEL = 'Греть 3 ч'
 const PING_TEXT = 'Keep-warm ping. Reply with just "ok".'
 const COMMAND = 'keepwarm'
 const STORE_PREFIX = 'session:'
@@ -117,7 +118,8 @@ const ON_SINCE = { plugin: 'pifagor-cache-warmer', key: 'onSince' } as const
 const PREFS = { plugin: 'pifagor-cache-warmer', key: 'prefs' } as const
 const TITLE_MARKED = { plugin: 'pifagor-cache-warmer', key: 'titleMark' } as const
 const TOTALS = { plugin: 'pifagor-cache-warmer', key: 'totals' } as const
-const MUTED = { plugin: 'pifagor-cache-warmer', key: 'isMuted' } as const
+const CHOICE = { plugin: 'pifagor-cache-warmer', key: 'choice' } as const
+const PANEL_OPEN = { plugin: 'pifagor-cache-warmer', key: 'panelOpen' } as const
 const LAST_USE = { plugin: 'pifagor-cache-warmer', key: 'lastUse' } as const
 const WIDGET_CLOSED = { plugin: 'pifagor-cache-warmer', key: 'widgetClosed' } as const
 const NOW = { plugin: 'pifagor-cache-warmer', key: 'now' } as const
@@ -145,7 +147,6 @@ const NEARLY_FULL = { plugin: 'pifagor-cache-warmer', key: 'nearlyFull' } as con
 // `roomChecked`: whether this process has worked out if the visible ping fits.
 // `isFirstRequest`: the first request after a start says nothing about the cache's length.
 // `titleRefused`: the app or the person turned the last rename down: not asked again until the next switch.
-// `seat`: where the panel was drawn last ('' = closed), as the surface named it.
 const live: {
   storeKey: string
   pingPendingUntil: number
@@ -162,7 +163,6 @@ const live: {
   answersWithoutPlan: number
   roomChecked: boolean
   titleRefused: boolean
-  seat: string
 } = {
   storeKey: '',
   pingPendingUntil: 0,
@@ -179,7 +179,6 @@ const live: {
   answersWithoutPlan: 0,
   roomChecked: false,
   titleRefused: false,
-  seat: '',
 }
 
 function cacheLength(ms: number) {
@@ -276,8 +275,8 @@ async function save($: EngineInterface) {
   const { value: stopAt = 0 } = await $.state.get(STOP_AT)
   const { value: ttl = null } = await $.state.get(TTL)
   const { value: onSince = 0 } = await $.state.get(ON_SINCE)
-  const { value: isMuted = false } = await $.state.get(MUTED)
-  const saved: KeepWarmSaved = { lastRequestAt, keepWarm, stopAt, ttl, onSince, isMuted, savedAt: await $.clock.now() }
+  const { value: choice = 'default' } = await $.state.get(CHOICE)
+  const saved: KeepWarmSaved = { lastRequestAt, keepWarm, stopAt, ttl, onSince, choice, savedAt: await $.clock.now() }
   await $.store.set(live.storeKey, saved)
 }
 
@@ -292,22 +291,29 @@ async function setKeepWarm($: EngineInterface, isOn: boolean, stopAt: number) {
   await $.state.set(STOP_AT, isOn ? stopAt : 0)
   await $.state.set(PINGS, [])
   await $.state.set(PING_ERROR, '')
-  if (isOn) await $.state.set(MUTED, false)
   live.titleRefused = false
   await save($)
   await syncTitle($)
 }
 
-// The person's own "stop": the smart mode leaves this session alone too, until `backToSmart` or
-// another "on". A stop time that ran out is no such wish: the smart mode then takes over.
-async function stopHere($: EngineInterface) {
-  await $.state.set(MUTED, true)
-  await setKeepWarm($, false, 0)
+// The one switch of the panel, the line and the command: a session is in one mode at a time.
+// "For a time" and "no limit" run over the session's own choice between automatic and off, which
+// is what it goes back to when the time is up.
+async function chooseMode($: EngineInterface, mode: Mode) {
+  if (mode === 'off' || mode === 'auto') {
+    await $.state.set(CHOICE, mode)
+    await setKeepWarm($, false, 0)
+  } else {
+    const { timerHours } = await loadPrefs($)
+    await setKeepWarm($, true, mode === 'timer' ? (await $.clock.now()) + timerHours * HOUR_MS : 0)
+  }
+  if (mode !== 'off') await setPrefs($, { onMode: mode })
 }
 
-async function backToSmart($: EngineInterface) {
-  await $.state.set(MUTED, false)
-  await setKeepWarm($, false, 0)
+async function chooseHours($: EngineInterface, hours: number) {
+  const timerHours = clampHours(hours)
+  await setPrefs($, { timerHours, onMode: 'timer' })
+  await setKeepWarm($, true, (await $.clock.now()) + timerHours * HOUR_MS)
 }
 
 // The "On in new sessions" setting: keep-warm on for a session Claude Code started new and the
@@ -444,7 +450,7 @@ async function visiblePing($: EngineInterface, startedAt: number) {
 
 async function tick($: EngineInterface) {
   const t = await $.clock.now()
-  await loadPrefs($)
+  const { leadMin } = await loadPrefs($)
   const usage = await $.session.usage()
   const { value: shortAfter = 0 } = await $.state.get(SHORT_AFTER)
   const ttl = correctTtl(await detectTtl($, usage), shortAfter)
@@ -467,7 +473,7 @@ async function tick($: EngineInterface) {
   const { value: stopAt = 0 } = await $.state.get(STOP_AT)
   if (isOn && stopAt > 0 && t >= stopAt) {
     await setKeepWarm($, false, 0)
-    $.ui.toast(`Прогрев выключен в ${clockTime(stopAt)}, как вы просили. Кэш остынет сам.`)
+    $.ui.toast(`Время прогрева вышло в ${clockTime(stopAt)}, как вы просили.`)
     return
   }
   // Invisible once the conversation has answered in this run; before that, the visible ping,
@@ -482,7 +488,7 @@ async function tick($: EngineInterface) {
     ttl !== null &&
     ttl.ms >= KEEP_WARM_MIN_TTL_MS &&
     last > 0 &&
-    idle >= ttl.ms - PING_LEAD_MS &&
+    idle >= ttl.ms - leadMin * 60_000 &&
     idle < ttl.ms - PING_MARGIN_MS
   if (!isPingWindow || t < live.pingPendingUntil) return
 
@@ -501,10 +507,10 @@ async function tick($: EngineInterface) {
 // What the smart mode makes of this session now: see `smartOf`.
 async function smartState($: EngineInterface, t: number, contextTokens: number, isNextVisible: boolean) {
   const { value: prefs = DEFAULT_PREFS } = await $.state.get(PREFS)
-  const { value: isMuted = false } = await $.state.get(MUTED)
+  const { value: choice = 'default' } = await $.state.get(CHOICE)
   const { value: lastUse = 0 } = await $.state.get(LAST_USE)
   const { value: ttl = null } = await $.state.get(TTL)
-  return smartOf(prefs, { isMuted, lastUse, contextTokens, isNextVisible, now: t, pingEvery: (ttl?.ms ?? HOUR_MS) - PING_LEAD_MS })
+  return smartOf(prefs, { choice, lastUse, contextTokens, isNextVisible, now: t, pingEvery: (ttl?.ms ?? HOUR_MS) - prefs.leadMin * 60_000 })
 }
 
 // The person is back after longer than the cache lives by itself, and pings kept it: without them
@@ -582,10 +588,21 @@ async function showWidget($: EngineInterface) {
   }
 }
 
-// A pane already shown as a widget keeps that seat when opened again, so it is closed first.
+// The panel is open only when asked for. A pane keeps the seat it was first shown in, so the
+// widget is closed before the panel opens in its place.
 async function openPanel($: EngineInterface) {
-  if (live.seat === 'widget') await $.ui.close({ id: PANE })
+  if ((await $.ui.panes()).some(pane => pane.id === PANE)) await $.ui.close({ id: PANE })
   await $.ui.open({ id: PANE, title: PANE_TITLE, focus: true, closeOnEscape: true, columns: PANE_COLUMNS, rows: PANE_ROWS })
+  await $.state.set(PANEL_OPEN, true)
+}
+
+// The line's settings button: a second press closes what the first one opened.
+async function togglePanel($: EngineInterface) {
+  const { value: isOpen = false } = await $.state.get(PANEL_OPEN)
+  if (!isOpen || !(await $.ui.panes()).some(pane => pane.id === PANE)) return openPanel($)
+  await $.state.set(WIDGET_CLOSED, true)
+  await $.ui.close({ id: PANE })
+  await $.state.set(PANEL_OPEN, false)
 }
 
 // Everything the line, the panel, the widget and the command say, worked out once.
@@ -606,7 +623,11 @@ async function snapshot($: EngineInterface) {
   const { value: nearlyFull = false } = await $.state.get(NEARLY_FULL)
   const { value: prefs = DEFAULT_PREFS } = await $.state.get(PREFS)
   const { value: totals = readTotals(undefined) } = await $.state.get(TOTALS)
+  const { value: choice = 'default' } = await $.state.get(CHOICE)
+  const { value: lastUse = 0 } = await $.state.get(LAST_USE)
+  const { value: isPanelOpen = false } = await $.state.get(PANEL_OPEN)
 
+  const leadMs = prefs.leadMin * 60_000
   const t = Math.max(now, last)
   const ttlMs = ttl?.ms ?? HOUR_MS
   const canKeepWarm = ttl !== null && ttl.ms >= KEEP_WARM_MIN_TTL_MS
@@ -614,6 +635,7 @@ async function snapshot($: EngineInterface) {
   const isNextVisible = !sawResponse || waits
   const isBlocked = isNextVisible && nearlyFull
   const smart = await smartState($, t, contextTokens, isNextVisible)
+  const mode: Mode = isOn ? (stopAt > 0 ? 'timer' : 'open') : smart === 'off' ? 'off' : 'auto'
   const isActive = isOn || smart === 'ready'
   const isGuarded = isActive && canKeepWarm && !pingError && !isBlocked
   const expiresAt = last + ttlMs
@@ -626,10 +648,10 @@ async function snapshot($: EngineInterface) {
   const canToggle = isOn || !ttl || canKeepWarm || ttl.reason === 'overage' || ttl.reason === 'observed'
 
   const isPaused = isActive && ttl !== null && !canKeepWarm
-  const status = isPaused ? 'на паузе' : !isOn ? SMART_NAME[smart] : onSince > 0 ? (t - onSince < 60_000 ? 'включён только что' : `включён ${span(t - onSince)}`) : 'включён'
+  const status = isPaused ? 'прогрев на паузе' : mode === 'timer' ? `греем до ${clockTime(stopAt)}` : mode === 'open' ? 'греем без срока' : SMART_NAME[smart]
   const main = last === 0 ? 'кэша пока нет' : isWarm ? span(remaining) : `остыл в ${clockTime(expiresAt)}`
   const until = isWarm ? ` до ${clockTime(expiresAt)}` : ''
-  const nextPing = isWarm && isGuarded ? `${clockTime(expiresAt - PING_LEAD_MS)}${isNextVisible ? SHOWS_IN_CHAT : ''}` : ''
+  const nextPing = isWarm && isGuarded ? `${clockTime(expiresAt - leadMs)}${isNextVisible ? SHOWS_IN_CHAT : ''}` : ''
 
   // What needs the person's eye, shown even in the short line.
   const alerts: string[] = []
@@ -647,7 +669,7 @@ async function snapshot($: EngineInterface) {
   const details: string[] = []
   const lastPing = pings[pings.length - 1]
   if (nextPing) details.push(`пинг в ${nextPing}`)
-  if (isOn && stopAt) details.push(`выключится в ${clockTime(stopAt)}`)
+  if (isOn && onSince > 0 && t - onSince >= 60_000) details.push(`включён ${span(t - onSince)}`)
   if (lastPing) details.push(`${pingCount(pings.length)} ${lastPing.isHit ? '✓' : '✗'}`)
   if (contextTokens > 0 && last > 0) {
     if (!isWarm) details.push(`следующее сообщение перезапишет ${tokens(contextTokens)}`)
@@ -655,7 +677,14 @@ async function snapshot($: EngineInterface) {
     else details.push(`в кэше ${tokens(contextTokens)}`)
   }
 
-  return { isOn, smart, isMuted: smart === 'muted', totals, now: t, stopAt, pings, ttl, contextTokens, isNextVisible, prefs, isGuarded, expiresAt, isWarm, share, mood, color, canToggle, status, main, until, nextPing, alerts, details, last }
+  // The hours still ahead, so the number in the panel and the time beside it always agree.
+  const hours = mode === 'timer' ? clampHours(Math.ceil((stopAt - t) / HOUR_MS - 0.01)) : prefs.timerHours
+  // What the session goes back to once its time is up.
+  const isAutoNext = choice === 'auto' || (choice === 'default' && prefs.smart)
+  const pingEvery = ttlMs - leadMs
+  const autoUntil = lastUse + prefs.smartPings * pingEvery + ttlMs
+
+  return { isOn, mode, smart, hours, isAutoNext, pingEvery, autoUntil, isPanelOpen, totals, now: t, stopAt, pings, ttl, contextTokens, isNextVisible, prefs, isGuarded, expiresAt, isWarm, share, mood, color, canToggle, status, main, until, nextPing, alerts, details, last }
 }
 
 const TTL_REASON = { subscription: 'подписка', api: 'API-ключ', overage: 'лимит плана исчерпан', setting: 'ваши настройки', observed: 'остывал раньше срока' } as const
@@ -664,16 +693,27 @@ function pingLine(p: KeepWarmPing) {
   return `${clockTime(p.at)} · ${p.isHit ? `прочитано ${tokens(p.read)} из кэша` : 'кэш уже остыл'}`
 }
 
-async function warmFor($: EngineInterface, forMs: number) {
-  await setKeepWarm($, true, forMs > 0 ? (await $.clock.now()) + forMs : 0)
-}
+type Snapshot = Awaited<ReturnType<typeof snapshot>>
 
 function hoursName(prefs: KeepWarmPrefs) {
   return (SMART_HOURS.find(h => h.id === prefs.smartHours)?.name ?? '').toLowerCase()
 }
 
-function limitName(prefs: KeepWarmPrefs) {
-  return PING_LIMITS.find(l => l.pings === prefs.smartPings)?.name ?? ''
+// What the chosen mode does, right now and next, in plain words.
+function modeText(s: Snapshot): string[] {
+  if (s.mode === 'timer') {
+    return [`Греет до ${clockTime(s.stopAt)}, потом ${s.isAutoNext ? 'вернётся в «Авто»' : 'выключится'}.`, priceOf(Math.max(1, Math.floor((s.hours * HOUR_MS) / s.pingEvery)))]
+  }
+  if (s.mode === 'open') {
+    return ['Греет, пока вы сами не нажмёте «Выкл».', `Страховка: остановится после ${pingsOf(MAX_PINGS)} подряд без ваших сообщений, это около ${Math.round((MAX_PINGS * s.pingEvery) / HOUR_MS)} часов.`]
+  }
+  if (s.mode === 'off') return [s.isWarm ? `Не греет. Кэш остынет в ${clockTime(s.expiresAt)}.` : 'Не греет.']
+  const rule = 'Сам решает, греть или нет, пока вы отошли.'
+  if (s.smart === 'ready') return [rule, `Сейчас греет. Не вернётесь: ${pingCount(s.prefs.smartPings)}, и кэш остынет в ${clockTime(s.autoUntil)}.`]
+  if (s.smart === 'short') return [rule, `Сейчас не греет: в диалоге ${tokens(s.contextTokens)}, а нужно от ${tokens(s.prefs.smartMin)} Короткий дешевле записать заново.`]
+  if (s.smart === 'hours') return [rule, `Сейчас не греет: вы выбрали ${hoursName(s.prefs)}.`]
+  if (s.smart === 'spent') return [rule, 'Перерыв затянулся, пинги закончились. Начнёт снова после вашего сообщения.']
+  return [rule, 'Начнёт после первого ответа Claude.']
 }
 
 function signed(n: number) {
@@ -705,8 +745,8 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     await $.command.register({
       name: COMMAND,
-      description: 'Прогрев кэша этой сессии: вкл [3ч | до 18:00], выкл, авто, статус, настройки',
-      argumentHint: '[3ч | до 18:00 | выкл | авто | настройки]',
+      description: 'Прогрев кэша этой сессии: 3ч, до 18:00, без срока, авто, выкл, настройки',
+      argumentHint: '[3ч | до 18:00 | без срока | авто | выкл | настройки]',
       immediate: true,
     })
 
@@ -729,7 +769,8 @@ export const register: Register = (on, options) => {
         await $.state.set(KEEP_WARM, saved.keepWarm)
         await $.state.set(STOP_AT, saved.stopAt ?? 0)
         await $.state.set(ON_SINCE, saved.onSince ?? 0)
-        await $.state.set(MUTED, saved.isMuted ?? false)
+        const choice: KeepWarmChoice = saved.choice ?? (saved.isMuted ? 'off' : 'default')
+        await $.state.set(CHOICE, choice)
       } else live.isUnseen = true
       await $.state.set(RESTORED, true)
       await save($)
@@ -764,15 +805,11 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  // Closing the widget by hand keeps it away for this session; closing the panel puts it back.
+  // Closed by hand is closed: neither the panel nor the widget comes back by itself in this session.
   on('ui.close', { id: PANE }, async ($, e, next) => {
-    const seat = live.seat
     const result = await next(e)
-    live.seat = ''
-    if (e.origin.kind === 'person') {
-      if (seat === 'widget') await $.state.set(WIDGET_CLOSED, true)
-      else void showWidget($)
-    }
+    await $.state.set(PANEL_OPEN, false)
+    if (e.origin.kind === 'person') await $.state.set(WIDGET_CLOSED, true)
     return result
   })
 
@@ -896,23 +933,19 @@ export const register: Register = (on, options) => {
   on('command.run', { command: COMMAND }, async ($, e) => {
     const asked = readCommand(e.args, await $.clock.now())
     if (asked.kind === 'unknown') {
-      return { text: 'Не понял. Примеры: /keepwarm вкл, /keepwarm 3ч, /keepwarm до 18:00, /keepwarm выкл, /keepwarm авто, /keepwarm настройки' }
+      return { text: 'Не понял. Примеры: /keepwarm 3ч, /keepwarm до 18:00, /keepwarm без срока, /keepwarm авто, /keepwarm выкл, /keepwarm настройки' }
     }
     if (asked.kind === 'panel') {
       await openPanel($)
       return { text: 'Панель настроек открыта.' }
     }
-    if (asked.kind === 'off') await stopHere($)
-    if (asked.kind === 'smart') await backToSmart($)
+    if (asked.kind === 'off') await chooseMode($, 'off')
+    if (asked.kind === 'smart') await chooseMode($, 'auto')
     if (asked.kind === 'on') await setKeepWarm($, true, asked.stopAt)
 
     const s = await snapshot($)
-    const lines = [
-      s.isOn
-        ? `Прогрев: ${s.status}${s.stopAt ? `, выключится в ${clockTime(s.stopAt)}` : `, выключится сам после ${MAX_PINGS} пингов подряд`}. Примерно за ${span(PING_LEAD_MS)} до остывания диалог перечитывается из кэша в фоне. Остывший кэш не трогаем.`
-        : `Прогрев: ${s.status}.`,
-    ]
-    if (!s.isOn && !s.isMuted && s.prefs.smart) lines.push(`Умный режим сам греет диалоги от ${tokens(SMART_MIN_TOKENS)} токенов: ${hoursName(s.prefs)}, перерывы ${limitName(s.prefs)}.`)
+    const lines = [`Режим: ${MODES.find(m => m.id === s.mode)?.name ?? ''}. ${modeText(s).join(' ')}`]
+    if (s.nextPing) lines.push(`Следующий пинг в ${s.nextPing}, за ${s.prefs.leadMin} мин до остывания.`)
     if (s.isOn && s.isNextVisible) lines.push('После запуска приложения первый пинг будет коротким сообщением в чате, следующие незаметны.')
     if (s.ttl) lines.push(`Кэш этой сессии живёт ${cacheLength(s.ttl.ms)} (${TTL_REASON[s.ttl.reason]}).`)
     if (s.ttl && s.ttl.ms < KEEP_WARM_MIN_TTL_MS) lines.push(`Прогрев работает, только если кэш живёт от ${span(KEEP_WARM_MIN_TTL_MS)}.`)
@@ -932,8 +965,9 @@ export const register: Register = (on, options) => {
     const isTerminal = e.surface === 'terminal'
     const cells = columns < SCALE_COLUMNS ? 0 : columns < NARROW_COLUMNS ? NARROW_CELLS : LINE_CELLS
     const hasSettings = columns >= SETTINGS_COLUMNS
-    const toggle = s.isOn ? 'Стоп' : QUICK_LABEL
-    const buttons = [...(s.canToggle ? [toggle] : []), ...(hasSettings ? ['Настройки'] : [])]
+    const toggle = s.mode === 'off' ? 'Включить' : 'Выключить'
+    const settings = s.isPanelOpen ? 'Закрыть' : 'Настройки'
+    const buttons = [...(s.canToggle ? [toggle] : []), ...(hasSettings ? [settings] : [])]
     const fixed = 1 + DETAIL_GAP + scaleCells(s.prefs.design, cells) + DETAIL_GAP + s.main.length + s.until.length
     const room = columns - fixed - buttons.reduce((n, label) => n + label.length + 5, 0)
     const [status, ...notes] = fit([s.status, ...s.alerts, ...(s.prefs.details ? s.details : [])], room)
@@ -955,8 +989,8 @@ export const register: Register = (on, options) => {
           ))}
         </Box>
         <Box flexShrink={0} gap="xs">
-          {s.canToggle && <Button key="toggle" label={toggle} onPress={() => (s.isOn ? stopHere($) : warmFor($, QUICK_MS))} />}
-          {hasSettings && <Button key="settings" label="Настройки" dimColor onPress={() => openPanel($)} />}
+          {s.canToggle && <Button key="toggle" label={toggle} onPress={() => chooseMode($, s.mode === 'off' ? s.prefs.onMode : 'off')} />}
+          {hasSettings && <Button key="settings" label={settings} dimColor onPress={() => togglePanel($)} />}
         </Box>
       </Box>
     )
@@ -968,7 +1002,6 @@ export const register: Register = (on, options) => {
     const { Box, Button, Select, Text } = $.ui.resolve(e)
     const s = await snapshot($)
     const { value: hasTitleMark = live.titleMark } = await $.state.get(TITLE_MARKED)
-    live.seat = e.props.placement
     const isTerminal = e.surface === 'terminal'
     const circle = s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>
     const statusText = s.isGuarded ? <Text color="success">{s.status}</Text> : s.isOn ? <Text color="warning">{s.status}</Text> : <Text dimColor>{s.status}</Text>
@@ -984,10 +1017,7 @@ export const register: Register = (on, options) => {
             <Text dimColor tabular>{s.until.trim()}</Text>
           </Box>
           {bar}
-          <Box gap="sm">
-            <Text dimColor>Прогрев</Text>
-            {statusText}
-          </Box>
+          {statusText}
           {s.nextPing !== '' && <Text dimColor size="footnote">Пинг в {s.nextPing}</Text>}
         </Box>
       )
@@ -995,9 +1025,7 @@ export const register: Register = (on, options) => {
 
     const facts: [string, string][] = [
       ['Осталось', s.isWarm ? `${s.main},${s.until}` : s.main],
-      ['Прогрев', s.status],
-      ...(s.nextPing ? [['Следующий пинг', s.nextPing] as [string, string]] : []),
-      ...(s.isOn ? [['Выключится', s.stopAt ? `в ${clockTime(s.stopAt)}` : `после ${MAX_PINGS} пингов подряд`] as [string, string]] : []),
+      ['Следующий пинг', s.nextPing ? `в ${s.nextPing}` : 'не будет'],
       ...(s.contextTokens > 0 ? [['Размер диалога', `${tokens(s.contextTokens)} токенов`] as [string, string]] : []),
     ]
     const toggles = [
@@ -1027,41 +1055,76 @@ export const register: Register = (on, options) => {
         </Box>
 
         {s.canToggle && (
-          <Box gap="sm" flexWrap="wrap">
-            {(s.isOn || s.smart === 'ready') && <Button key="stop" label="Остановить" onPress={() => stopHere($)} />}
-            <Button key="hour" label="1 час" onPress={() => warmFor($, HOUR_MS)} />
-            <Button key="three" label="3 часа" variant="primary" onPress={() => warmFor($, QUICK_MS)} />
-            <Button key="open" label="Без срока" onPress={() => warmFor($, 0)} />
-            {s.prefs.smart && (s.isOn || s.isMuted) && <Button key="smart-back" label="Авто" onPress={() => backToSmart($)} />}
+          <Box flexDirection="column" gap="xs">
+            <Text weight="semibold">Режим этого диалога</Text>
+            <Box gap="xs" flexWrap="wrap">
+              {MODES.map(m => (
+                <Button
+                  key={`mode-${m.id}`}
+                  label={m.id === s.mode ? `✓ ${m.name}` : m.name}
+                  variant={m.id === s.mode ? 'primary' : 'secondary'}
+                  onPress={() => chooseMode($, m.id)}
+                />
+              ))}
+            </Box>
+            {s.mode === 'timer' && (
+              <Box gap="sm" alignItems="center" flexWrap="wrap">
+                <Button key="hours-less" label="-" onPress={() => chooseHours($, s.hours - 1)} />
+                <Select
+                  key="hours"
+                  label="Греть"
+                  options={Array.from({ length: MAX_HOURS }, (_, i) => ({ value: String(i + 1), label: `${i + 1} ч` }))}
+                  value={String(s.hours)}
+                  onSelect={value => void chooseHours($, Number(value))}
+                />
+                <Button key="hours-more" label="+" onPress={() => chooseHours($, s.hours + 1)} />
+              </Box>
+            )}
+            {modeText(s).map(line => <Text dimColor>{line}</Text>)}
           </Box>
         )}
 
         <Box flexDirection="column" gap="xs">
+          <Text weight="semibold">Когда слать пинг</Text>
+          <Select
+            key="lead"
+            label="До остывания"
+            options={LEADS.map(min => ({ value: String(min), label: `за ${min} мин${min === DEFAULT_PREFS.leadMin ? ', обычно' : ''}` }))}
+            value={String(s.prefs.leadMin)}
+            onSelect={value => void setPrefs($, { leadMin: readPrefs({ leadMin: Number(value) }).leadMin })}
+          />
+        </Box>
+
+        <Box flexDirection="column" gap="xs">
+          <Text weight="semibold">Правила режима «Авто»</Text>
+          <Select
+            key="smart-min"
+            label="Размер диалога"
+            options={SMART_SIZES.map(n => ({ value: String(n), label: `от ${tokens(n)}${n === DEFAULT_PREFS.smartMin ? ', выгодно' : ''}` }))}
+            value={String(s.prefs.smartMin)}
+            onSelect={value => void setPrefs($, { smartMin: readPrefs({ smartMin: Number(value) }).smartMin })}
+          />
+          <Select
+            key="smart-hours"
+            label="Когда"
+            options={SMART_HOURS.map(h => ({ value: h.id, label: h.name }))}
+            value={s.prefs.smartHours}
+            onSelect={value => void setPrefs($, { smartHours: readPrefs({ smartHours: value }).smartHours })}
+          />
+          <Select
+            key="smart-pings"
+            label="Ждать вас"
+            options={SMART_PINGS.map(n => ({ value: String(n), label: `${span(n * s.pingEvery + (s.ttl?.ms ?? HOUR_MS))}, ${pingCount(n)}` }))}
+            value={String(s.prefs.smartPings)}
+            onSelect={value => void setPrefs($, { smartPings: readPrefs({ smartPings: Number(value) }).smartPings })}
+          />
           <Box justifyContent="space-between" alignItems="center" columnGap={DETAIL_GAP}>
             <Box flexDirection="column" flexShrink={1}>
-              <Text weight="semibold">Умный режим</Text>
-              <Text dimColor size="footnote">Сам греет диалоги от {tokens(SMART_MIN_TOKENS)} токенов, пока вы ненадолго отошли</Text>
+              <Text>«Авто» во всех диалогах</Text>
+              <Text dimColor size="footnote">Кроме тех, где вы выбрали режим сами</Text>
             </Box>
             <Button key="switch-smart" label={s.prefs.smart ? 'Вкл' : 'Выкл'} variant={s.prefs.smart ? 'primary' : 'secondary'} onPress={() => setPrefs($, { smart: !s.prefs.smart })} />
           </Box>
-          {s.prefs.smart && (
-            <Select
-              key="smart-hours"
-              label="Когда"
-              options={SMART_HOURS.map(h => ({ value: h.id, label: h.name }))}
-              value={s.prefs.smartHours}
-              onSelect={value => void setPrefs($, { smartHours: readPrefs({ smartHours: value }).smartHours })}
-            />
-          )}
-          {s.prefs.smart && (
-            <Select
-              key="smart-pings"
-              label="Перерывы"
-              options={PING_LIMITS.map(l => ({ value: String(l.pings), label: l.name }))}
-              value={String(s.prefs.smartPings)}
-              onSelect={value => void setPrefs($, { smartPings: readPrefs({ smartPings: Number(value) }).smartPings })}
-            />
-          )}
         </Box>
 
         {s.totals.pings > 0 && (
