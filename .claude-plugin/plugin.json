@@ -1,7 +1,7 @@
 {
   "name": "pifagor-cache-warmer",
   "displayName": "Пифагор Кэш Вармер",
-  "version": "1.5.3",
+  "version": "1.5.4",
   "description": "Показывает, сколько ещё проживёт кэш диалога, и греет его в фоне, пока вас нет. На основе Cache Keep-Warm (AndreiC81)",
   "author": {
     "name": "Pifagor Studio",

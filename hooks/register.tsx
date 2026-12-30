@@ -1118,22 +1118,26 @@ export const register: Register = (on, options) => {
     const toggle = s.mode === 'off' ? 'Включить' : 'Выключить'
     const settings = s.isPanelOpen ? 'Закрыть' : 'Настройки'
     const buttons = [...(s.canToggle ? [toggle] : []), ...(hasSettings ? [settings] : [])]
-    const fixed = 1 + DETAIL_GAP + scaleCells(s.prefs.design, cells) + DETAIL_GAP + s.main.length + s.until.length
+    const { time: hasTime, details: hasNotes } = s.prefs
+    const fixed = 1 + DETAIL_GAP + scaleCells(s.prefs.design, cells) + DETAIL_GAP + (hasTime ? s.main.length + s.until.length : 0)
     const room = columns - fixed - buttons.reduce((n, label) => n + label.length + 5, 0)
     // The percentages leave room for the mode and the first thing that needs the person's eye.
     const parts = shareTexts(s.lastUsage, s.prefs.shares)
-    const shares = parts.slice(0, fit(parts.map(p => p.text), room - s.status.length - 1 - (s.alerts[0] ? s.alerts[0].length + 5 : 0)).length)
-    const [status, ...notes] = fit([s.status, ...s.alerts, ...(s.prefs.details ? s.details : [])], room - shares.reduce((n, p) => n + p.text.length + 1, 0))
+    const shares = parts.slice(0, fit(parts.map(p => p.text), room - (hasNotes ? s.status.length + 1 : 0) - (s.alerts[0] ? s.alerts[0].length + 5 : 0)).length)
+    const notes = fit([...(hasNotes ? [s.status] : []), ...s.alerts, ...(hasNotes ? s.details : [])], room - shares.reduce((n, p) => n + p.text.length + 1, 0))
+    const status = hasNotes ? notes.shift() : undefined
 
     return (
       <Box alignItems="center" flexWrap="nowrap" columnGap={DETAIL_GAP}>
         <Box flexGrow={1} flexShrink={1} minWidth={0} overflow="hidden" flexWrap="nowrap" alignItems="center" columnGap={DETAIL_GAP}>
           <Box flexShrink={0}>{s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>}</Box>
           {cells > 0 && s.prefs.design !== 'mini' && scale({ Box, Text }, { design: s.prefs.design, share: s.share, color: s.color, cells, isTerminal })}
-          <Box flexShrink={0}>
-            <Text bold tabular>{s.main}</Text>
-            <Text dimColor tabular>{s.until}</Text>
-          </Box>
+          {hasTime && (
+            <Box flexShrink={0}>
+              <Text bold tabular>{s.main}</Text>
+              <Text dimColor tabular>{s.until}</Text>
+            </Box>
+          )}
           {shares.length > 0 && (
             <Box flexShrink={0} columnGap={1}>
               {shares.map(p => (p.color && s.isWarm ? <Text color={p.color} tabular>{p.text}</Text> : <Text dimColor tabular>{p.text}</Text>))}
@@ -1198,7 +1202,8 @@ export const register: Register = (on, options) => {
       ...(s.contextTokens > 0 ? [['Размер диалога', `${tokens(s.contextTokens)} токенов`] as [string, string]] : []),
     ]
     const lineToggles = [
-      { key: 'details', name: 'Подробности', hint: 'Время пинга, счётчик, размер', isOn: s.prefs.details, flip: () => setPrefs($, { details: !s.prefs.details }) },
+      { key: 'time', name: 'Время', hint: 'Сколько осталось до сброса кэша', isOn: s.prefs.time, flip: () => setPrefs($, { time: !s.prefs.time }) },
+      { key: 'details', name: 'Пояснение', hint: 'Режим, время пинга, размер', isOn: s.prefs.details, flip: () => setPrefs($, { details: !s.prefs.details }) },
     ]
     const toggles = [
       { key: 'widget', name: 'Виджет сбоку', hint: 'В правой колонке приложения', isOn: s.prefs.sideWidget, flip: () => setWidget($, !s.prefs.sideWidget) },

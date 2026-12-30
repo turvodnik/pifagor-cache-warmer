@@ -11,6 +11,7 @@ const DAY_MS = 24 * HOUR_MS
 export const DEFAULT_PREFS: KeepWarmPrefs = {
   design: 'blocks',
   palette: 'traffic',
+  time: true,
   details: true,
   shares: ['read'],
   sideWidget: true,
@@ -286,6 +287,7 @@ export function readPrefs(value: unknown): KeepWarmPrefs {
   return {
     design: DESIGNS.find(d => d.id === v.design)?.id ?? DEFAULT_PREFS.design,
     palette: PALETTES.find(p => p.id === v.palette)?.id ?? DEFAULT_PREFS.palette,
+    time: typeof v.time === 'boolean' ? v.time : DEFAULT_PREFS.time,
     details: typeof v.details === 'boolean' ? v.details : DEFAULT_PREFS.details,
     shares: Array.isArray(v.shares) ? SHARES.map(part => part.id).filter(id => (v.shares as unknown[]).includes(id)) : DEFAULT_PREFS.shares,
     sideWidget: typeof v.sideWidget === 'boolean' ? v.sideWidget : DEFAULT_PREFS.sideWidget,

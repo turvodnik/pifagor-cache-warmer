@@ -20,7 +20,9 @@ export type KeepWarmUsage = Record<KeepWarmShare, number> | null
 export type KeepWarmPrefs = {
   design: KeepWarmDesign
   palette: KeepWarmPalette
-  /** Whether the line above the prompt names the details (next ping, size) or only the time and the switch. */
+  /** Whether the line above the prompt says how long the cache has left. */
+  time: boolean
+  /** Whether that line explains itself: the mode, the next ping, the size. What needs the person's eye shows anyway. */
   details: boolean
   /** Which parts of the last request that line gives in percent. */
   shares: KeepWarmShare[]

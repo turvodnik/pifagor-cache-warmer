@@ -513,7 +513,7 @@ test('проценты последнего запроса в сумме даю�
   expect(readPrefs({ shares: ['fresh', 'read', 'чужое'] }).shares).toEqual(['read', 'fresh'])
 })
 
-test('проценты в строке включаются по одному и видны без прогрева', async ($, on) => {
+test('строка: время, пояснение и проценты включаются отдельно и видны без прогрева', async ($, on) => {
   const { clock, seen } = world(on, TUESDAY_NOON)
   await start($)
   await command($, 'все выкл')
@@ -532,6 +532,14 @@ test('проценты в строке включаются по одному и
     await ui.press({ key: 'share-written' })
     expect(await shown(band)).not.toMatch(/кэш \d|новое/)
     expect(await shown(band)).toContain('40 мин')
+    await ui.press({ key: 'switch-details' })
+    expect(await shown(band)).toContain('40 мин')
+    await ui.press({ key: 'switch-time' })
+    // Only the circle, the scale and the buttons are left.
+    expect(await shown(band)).not.toMatch(/мин|кэш|новое|прогрев/)
+    expect(await band.find({ key: 'settings' })).toBeDefined()
+    await ui.press({ key: 'switch-time' })
+    await ui.press({ key: 'switch-details' })
     await ui.press({ key: 'share-read' })
     await ui.press({ key: 'tab-session' })
     await ui.unmount()
@@ -542,7 +550,7 @@ test('проценты в строке включаются по одному и
 
 test('строка на месте, когда в памяти сессии настройки прошлой версии', async ($, on) => {
   world(on, TUESDAY_NOON)
-  const { shares: _shares, ...old } = DEFAULT_PREFS
+  const { time: _time, shares: _shares, ...old } = DEFAULT_PREFS
   // Right after /reload-plugins the line is drawn before the store is read again.
   on('state.get', { plugin: 'pifagor-cache-warmer', key: 'prefs' }, () => ({ value: { value: old as typeof DEFAULT_PREFS, version: 1 } }))
   on('state.get', { plugin: 'pifagor-cache-warmer', key: 'lastUsage' }, () => ({ value: { value: { read: 98, written: 1, fresh: 1 }, version: 1 } }))
