@@ -13,6 +13,7 @@ export const DEFAULT_PREFS: KeepWarmPrefs = {
   palette: 'traffic',
   details: true,
   sideWidget: true,
+  titleStyle: 'dot',
   leadMin: 8,
   timerHours: 3,
   smart: true,
@@ -153,6 +154,23 @@ export function circleOf(share: number) {
   return CIRCLE_BY_QUARTER[Math.min(quarters, Math.max(1, Math.ceil(share * quarters))) - 1] ?? CIRCLE_COLD
 }
 
+// A title is plain text: only emoji have colours there, and those circles come in one, large, size.
+const DOTS = ['○', '◔', '◑', '◕', '●'] as const
+const TITLE_COLORS: Record<Exclude<KeepWarmPalette, 'calm'>, Record<Exclude<Mood, 'none'>, string>> = {
+  traffic: { warm: '🟢', cooling: '🟡', urgent: '🔴', cold: '⚪' },
+  heat: { warm: '🟠', cooling: '🟡', urgent: '🔵', cold: '⚪' },
+}
+export const TITLE_MARKS = /^(?:○|◔|◑|◕|●|🟢|🟡|🔴|🟠|🔵|⚪) /u
+export const TITLE_STYLES = [{ id: 'dot', name: '● Точка' }, { id: 'color', name: '🟢 Цветная' }] as const
+
+/** The mark before the session's title: the same life of the cache the line shows, in the same palette. */
+export function titleMarkOf(prefs: KeepWarmPrefs, mood: Mood, share: number, isGuarded: boolean) {
+  if (mood === 'none') return ''
+  if (prefs.titleStyle === 'dot') return `${DOTS[Math.min(4, Math.max(0, Math.ceil(share * 4)))]} `
+  if (prefs.palette === 'calm') return isGuarded && mood !== 'cold' ? '🟢 ' : '⚪ '
+  return `${TITLE_COLORS[prefs.palette][mood]} `
+}
+
 const GLYPHS: Record<'blocks' | 'line' | 'dots', readonly [string, string]> = {
   blocks: ['▰', '▱'],
   line: ['━', '─'],
@@ -246,6 +264,7 @@ export function readPrefs(value: unknown): KeepWarmPrefs {
     palette: PALETTES.find(p => p.id === v.palette)?.id ?? DEFAULT_PREFS.palette,
     details: typeof v.details === 'boolean' ? v.details : DEFAULT_PREFS.details,
     sideWidget: typeof v.sideWidget === 'boolean' ? v.sideWidget : DEFAULT_PREFS.sideWidget,
+    titleStyle: v.titleStyle === 'color' ? 'color' : DEFAULT_PREFS.titleStyle,
     leadMin: LEADS.find(l => l === v.leadMin) ?? DEFAULT_PREFS.leadMin,
     timerHours: typeof v.timerHours === 'number' && Number.isFinite(v.timerHours) ? clampHours(v.timerHours) : DEFAULT_PREFS.timerHours,
     smart: typeof v.smart === 'boolean' ? v.smart : DEFAULT_PREFS.smart,

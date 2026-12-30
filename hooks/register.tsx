@@ -3,7 +3,7 @@ import type { EngineInterface, ModelUsage, Register, SessionUsage } from 'claude
 import type { KeepWarmChoice, KeepWarmOwn, KeepWarmPing, KeepWarmPrefs, KeepWarmSaved, KeepWarmTotals, KeepWarmTtl } from '../types'
 import {
   circleOf, clampHours, clockTime, colorOf, DEFAULT_PREFS, DESIGNS, fit, LEADS, MAX_HOURS, MODES, MOOD_TITLE, moodOf, PALETTES, pingCount, pingsOf, priceOf,
-  readCommand, readOwn, readPrefs, readTotals, scale, scaleCells, SMART_HOURS, SMART_NAME, SMART_PINGS, SMART_SIZES, smartOf, span, tokens,
+  readCommand, readOwn, readPrefs, readTotals, scale, scaleCells, SMART_HOURS, SMART_NAME, SMART_PINGS, SMART_SIZES, smartOf, span, TITLE_MARKS, TITLE_STYLES, titleMarkOf, tokens,
 } from './look'
 import type { Mode } from './look'
 
@@ -62,9 +62,9 @@ const WIDGET = 'keepwarm-widget'
 const PANE_TITLE = 'Пифагор Кэш Вармер'
 const PANE_COLUMNS = 50
 const PANE_ROWS = 28
-// While the session is kept warm, by hand or by the automatic mode, its title in the app's list starts with this mark. The app
-// asks before changing a title you typed yourself; titles it generated change without asking.
-const TITLE_MARK = '🟢 '
+// While keep-warm is on, by hand or automatic, the session's title in the app's list starts with a mark
+// that shows how much of the cache's life is left (`titleMarkOf`). The app asks before changing a title
+// you typed yourself; titles it generated change without asking.
 // The userConfig key in plugin.json that switches the title mark off.
 const TITLE_MARK_OPTION = 'title_mark'
 // The userConfig key in plugin.json that turns keep-warm on in every new session.
@@ -126,6 +126,7 @@ const KEEP_WARM = { plugin: 'pifagor-cache-warmer', key: 'keepWarm' } as const
 const STOP_AT = { plugin: 'pifagor-cache-warmer', key: 'stopAt' } as const
 const ON_SINCE = { plugin: 'pifagor-cache-warmer', key: 'onSince' } as const
 const PREFS = { plugin: 'pifagor-cache-warmer', key: 'prefs' } as const
+const TITLE_NOTE = { plugin: 'pifagor-cache-warmer', key: 'titleNote' } as const
 const TITLE_MARKED = { plugin: 'pifagor-cache-warmer', key: 'titleMark' } as const
 const TOTALS = { plugin: 'pifagor-cache-warmer', key: 'totals' } as const
 const CHOICE = { plugin: 'pifagor-cache-warmer', key: 'choice' } as const
@@ -159,7 +160,8 @@ const NEARLY_FULL = { plugin: 'pifagor-cache-warmer', key: 'nearlyFull' } as con
 // `answersWithoutPlan`: answers since the plan's windows were last seen.
 // `roomChecked`: whether this process has worked out if the visible ping fits.
 // `isFirstRequest`: the first request after a start says nothing about the cache's length.
-// `wasWarming`, `hadWidget`: what the last check saw, so the title and the widget follow a change.
+// `markedFor`, `hadWidget`: what the last check saw, so the title and the widget follow a change.
+// `mark`: the title mark last worked out.
 // `titleRefused`: the app or the person turned the last rename down: not asked again until the next switch.
 const live: {
   storeKey: string
@@ -177,7 +179,8 @@ const live: {
   answersWithoutPlan: number
   roomChecked: boolean
   titleRefused: boolean
-  wasWarming: boolean | undefined
+  markedFor: string
+  mark: string
   hadWidget: boolean | undefined
 } = {
   storeKey: '',
@@ -195,7 +198,8 @@ const live: {
   answersWithoutPlan: 0,
   roomChecked: false,
   titleRefused: false,
-  wasWarming: undefined,
+  markedFor: '',
+  mark: '',
   hadWidget: undefined,
 }
 
@@ -394,26 +398,40 @@ async function startOver($: EngineInterface) {
 // off otherwise (or always, with the setting off). Runs on every switch, at start (which also
 // clears a mark a crash left behind) and every few minutes (a title the app regenerated loses
 // the mark). Outside the desktop app there are no session tools and nothing is marked.
-async function syncTitle($: EngineInterface) {
-  const { isOn, smart, ttl } = await snapshot($)
-  const wantsMark = live.titleMark && (isOn || smart === 'ready') && !(ttl && ttl.ms < KEEP_WARM_MIN_TTL_MS)
+async function syncTitle($: EngineInterface, isForced = true) {
+  const s = await snapshot($)
+  const isMarked = live.titleMark && s.mode !== 'off' && !(s.ttl && s.ttl.ms < KEEP_WARM_MIN_TTL_MS)
+  // Until the first answer the app may still be naming the session, and a reopened one keeps its mark.
+  if (isMarked && (s.last === 0 || (!s.isOn && s.smart === 'start'))) return
+  const mark = isMarked ? titleMarkOf(s.prefs, s.mood, s.share, s.isGuarded) : ''
+  if (!isForced && mark === live.mark) return
+  live.mark = mark
+  let note = ''
   try {
     const found = await $.tool.call({ tool: GET_SESSION_TOOL, session_id: 'self' })
-    if ('deny' in found && found.deny) return
     const match = TITLE_FIELD.exec(found.text ?? '')
-    if (!match) return
-    const title: string = JSON.parse(`"${match[1]}"`)
-    const hasMark = title.startsWith(TITLE_MARK)
-    if (wantsMark === hasMark || live.titleRefused) return
-    // The automatic mode comes and goes by itself: it must not raise the app's question about a typed title.
-    if (wantsMark && !isOn && !FREE_TITLE.test(found.text ?? '')) return
-    const base = hasMark ? title.slice(TITLE_MARK.length) : title
-    live.titleRefused = true
-    const renamed = await $.tool.call({ tool: SET_TITLE_TOOL, session_id: 'self', title: wantsMark ? TITLE_MARK + base : base })
-    live.titleRefused = 'deny' in renamed && Boolean(renamed.deny)
-  } catch {
-    // No session tools here (a terminal session), or the app declined the rename: leave the title.
+    if (!match) note = mark && `Приложение не назвало сессию${found.deny ? `: ${found.deny}` : '.'}`
+    else {
+      const title: string = JSON.parse(`"${match[1]}"`)
+      const wanted = mark + title.replace(TITLE_MARKS, '')
+      // A typed title raises the app's question at each change: it gets one mark, when the person switches
+      // keep-warm on by hand, and that mark then stays as it is until keep-warm is off.
+      const isTyped = mark !== '' && !FREE_TITLE.test(found.text ?? '')
+      if (isTyped && TITLE_MARKS.test(title)) return
+      if (title !== wanted && isTyped && !s.isOn) note = 'Это название набрали вы, «Авто» его не меняет.'
+      else if (title !== wanted && live.titleRefused) return
+      else if (title !== wanted) {
+        const renamed = await $.tool.call({ tool: SET_TITLE_TOOL, session_id: 'self', title: wanted })
+        live.titleRefused = Boolean(renamed.deny)
+        if (renamed.deny) note = `Приложение не дало переименовать: ${renamed.deny}`
+      }
+    }
+  } catch (error) {
+    // No session tools here: a terminal session.
+    note = mark && `Списка сессий здесь нет: ${String(error)}`
   }
+  const { value: was = '' } = await $.state.get(TITLE_NOTE)
+  if (was !== note) await $.state.set(TITLE_NOTE, note)
 }
 
 // The ping re-sends the main thread's last request outside the conversation with one short
@@ -502,7 +520,7 @@ async function visiblePing($: EngineInterface, startedAt: number) {
 
 async function tick($: EngineInterface) {
   const t = await $.clock.now()
-  const { sideWidget } = await loadPrefs($)
+  const { sideWidget, palette, titleStyle } = await loadPrefs($)
   await obeyAll($)
   if (live.hadWidget !== sideWidget) {
     live.hadWidget = sideWidget
@@ -534,10 +552,12 @@ async function tick($: EngineInterface) {
   const { value: sawResponse = false } = await $.state.get(SAW_RESPONSE)
   const { value: waits = false } = await $.state.get(WAITS)
   const needsVisible = !sawResponse || waits
-  const isWarming = isOn || (await smartState($, t, contextTokens, needsVisible)) === 'ready'
-  if (live.wasWarming !== isWarming) {
-    live.wasWarming = isWarming
-    void syncTitle($)
+  const smart = await smartState($, t, contextTokens, needsVisible)
+  const isWarming = isOn || smart === 'ready'
+  const markFor = `${shownKey}|${isOn}|${smart}|${palette}|${titleStyle}`
+  if (live.markedFor !== markFor) {
+    live.markedFor = markFor
+    void syncTitle($, false)
   }
   if (isOn && stopAt > 0 && t >= stopAt) {
     await setKeepWarm($, false, 0)
@@ -1113,6 +1133,7 @@ export const register: Register = (on, options) => {
     const { Box, Button, Select, Text } = $.ui.resolve(e)
     const s = await snapshot($)
     const { value: hasTitleMark = live.titleMark } = await $.state.get(TITLE_MARKED)
+    const { value: titleNote = '' } = await $.state.get(TITLE_NOTE)
     const isTerminal = e.surface === 'terminal'
     const circle = s.color ? <Text color={s.color}>{circleOf(s.share)}</Text> : <Text dimColor>{circleOf(s.share)}</Text>
     const statusText = s.isGuarded ? <Text color="success">{s.status}</Text> : s.isOn ? <Text color="warning">{s.status}</Text> : <Text dimColor>{s.status}</Text>
@@ -1142,7 +1163,7 @@ export const register: Register = (on, options) => {
     const toggles = [
       { key: 'details', name: 'Подробности в строке', hint: 'Над полем ввода: время пинга, счётчик, размер', isOn: s.prefs.details, flip: () => setPrefs($, { details: !s.prefs.details }) },
       { key: 'widget', name: 'Виджет сбоку', hint: 'В правой колонке приложения', isOn: s.prefs.sideWidget, flip: () => setWidget($, !s.prefs.sideWidget) },
-      { key: 'title', name: 'Метка в списке сессий', hint: 'Зелёный кружок, пока сессия греется', isOn: hasTitleMark, flip: () => setTitleMark($, !hasTitleMark) },
+      { key: 'title', name: 'Метка в списке сессий', hint: titleNote && !isTerminal ? titleNote : 'Сколько осталось кэшу, пока прогрев включён', isOn: hasTitleMark, flip: () => setTitleMark($, !hasTitleMark) },
     ]
 
     const { value: tab = 'session' } = await $.state.get(PANEL_TAB)
@@ -1359,6 +1380,14 @@ export const register: Register = (on, options) => {
               <Button key={`switch-${row.key}`} label={row.isOn ? 'Вкл' : 'Выкл'} variant={row.isOn ? 'primary' : 'secondary'} onPress={() => row.flip()} />
             </Box>
           ))}
+          {hasTitleMark && (
+            <Box gap="xs" flexWrap="wrap">
+              {TITLE_STYLES.map(style => {
+                const isChosen = style.id === s.shared.titleStyle
+                return <Button key={`mark-${style.id}`} label={isChosen ? `✓ ${style.name}` : style.name} variant={isChosen ? 'primary' : 'secondary'} onPress={() => setPrefs($, { titleStyle: style.id }).then(() => syncTitle($))} />
+              })}
+            </Box>
+          )}
         </Box>
       </Box>
     )

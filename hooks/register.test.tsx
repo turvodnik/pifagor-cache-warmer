@@ -2,7 +2,7 @@ import type { On } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { expect, mock, test } from 'claude-code/testing'
 
-import { DEFAULT_PREFS, priceOf, readCommand, readOwn, readPrefs, smartOf } from './look'
+import { DEFAULT_PREFS, priceOf, readCommand, readOwn, readPrefs, smartOf, titleMarkOf } from './look'
 
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -403,21 +403,62 @@ test('«Применить ко всем» сбрасывает своё и в �
   expect(answer).toMatchObject({ text: expect.stringContaining('Эта сессия: Авто, как у всех') })
 })
 
-test('метка стоит, пока сессия греется, и не трогает название, которое набрал человек', async ($, on) => {
+test('метка повторяет остаток кэша: точкой или цветом выбранной палитры', () => {
+  const dot = (share: number) => titleMarkOf(DEFAULT_PREFS, 'warm', share, true)
+  expect([1, 0.7, 0.4, 0.1, 0].map(dot)).toEqual(['● ', '◕ ', '◑ ', '◔ ', '○ '])
+  const color = (palette: 'traffic' | 'heat' | 'calm', isGuarded: boolean) =>
+    (['warm', 'cooling', 'urgent', 'cold'] as const).map(mood => titleMarkOf({ ...DEFAULT_PREFS, titleStyle: 'color', palette }, mood, 0.5, isGuarded).trim()).join('')
+  expect(color('traffic', false)).toBe('🟢🟡🔴⚪')
+  expect(color('heat', false)).toBe('🟠🟡🔵⚪')
+  expect(color('calm', true)).toBe('🟢🟢🟢⚪')
+  expect(color('calm', false)).toBe('⚪⚪⚪⚪')
+  expect(titleMarkOf(DEFAULT_PREFS, 'none', 0, false)).toBe('')
+})
+
+test('метка стоит, пока прогрев включён, и меняется вместе с кэшем', async ($, on) => {
   const { clock, seen } = world(on, TUESDAY_NOON)
   await start($)
   expect(seen.title).toBe('Диалог')
   await talk($, 't1')
   await clock.advance(MIN)
+  expect(seen.title).toBe('● Диалог')
+  await clock.advance(39 * MIN)
+  expect(seen.title).toBe('◑ Диалог')
+  // The ping gives the cache another hour.
+  await clock.advance(15 * MIN)
+  expect(seen.title).toBe('● Диалог')
+  const ui = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  await ui.press({ key: 'tab-all' })
+  await ui.press({ key: 'mark-color' })
   expect(seen.title).toBe('🟢 Диалог')
+  await ui.press({ key: 'palette-heat' })
+  await clock.advance(MIN)
+  expect(seen.title).toBe('🟠 Диалог')
+  // The break outlasts the pings.
+  await clock.advance(4 * HOUR)
+  expect(seen.title).toBe('⚪ Диалог')
   await command($, 'выкл')
   expect(seen.title).toBe('Диалог')
+  await ui.unmount()
+})
+
+test('название, которое набрал человек, «Авто» не трогает, а ручной прогрев помечает один раз', async ($, on) => {
+  const { clock, seen } = world(on, TUESDAY_NOON)
   seen.titleBy = 'title set by the user'
-  await command($, 'авто')
+  await start($)
+  await talk($, 't1')
   await clock.advance(6 * MIN)
   expect(seen.title).toBe('Диалог')
+  const ui = await $.ui.mount({ ...PANEL, surface: 'desktop' })
+  await ui.press({ key: 'tab-all' })
+  expect(await shown(ui)).toContain('Это название набрали вы')
+  await ui.unmount()
   await command($, '3ч')
-  expect(seen.title).toBe('🟢 Диалог')
+  expect(seen.title).toBe('● Диалог')
+  await clock.advance(30 * MIN)
+  expect(seen.title).toBe('● Диалог')
+  await command($, 'выкл')
+  expect(seen.title).toBe('Диалог')
 })
 
 test('виджет живёт отдельно от панели, закрытый крестиком сам не возвращается', async ($, on) => {

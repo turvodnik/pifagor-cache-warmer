@@ -20,6 +20,8 @@ export type KeepWarmPrefs = {
   details: boolean
   /** Whether the desktop app's side column gets the small widget by itself. */
   sideWidget: boolean
+  /** The mark before the session's title: a small dot that empties, or a bigger one in the palette's colours. */
+  titleStyle: 'dot' | 'color'
   /** How many minutes before the cache's end the ping goes out. */
   leadMin: number
   /** The hours "for a time" starts with, 1 to 24. */
@@ -70,6 +72,8 @@ declare module 'claude-code' {
       onSince: number
       /** The look and the side widget, as last read from the store. */
       prefs: KeepWarmPrefs
+      /** Why the title has no mark although one is due; '' = it has it, or needs none. */
+      titleNote: string
       /** The "mark the session title" plugin setting, which the panel also switches. */
       titleMark: boolean
       /** The sums over every session, as last read from the store. */
