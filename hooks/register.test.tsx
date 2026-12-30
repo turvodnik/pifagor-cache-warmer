@@ -307,7 +307,7 @@ test('пинг уходит за выбранное число минут', asyn
   expect(seen.forks).toBe(1)
 })
 
-test('вкладка «Все сессии» меняет вид, цвета и правила «Авто»', async ($, on) => {
+test('вкладки «Вид» и «Все сессии» меняют вид, цвета и правила «Авто»', async ($, on) => {
   const { seen } = world(on, TUESDAY_NOON)
   await start($)
   await talk($, 't1')
@@ -316,7 +316,7 @@ test('вкладка «Все сессии» меняет вид, цвета и 
     const ui = await $.ui.mount({ ...PANEL, surface })
     expect(await shown(ui)).toContain('Кэш горячий')
     expect(await ui.find({ key: 'design-dots' })).toBeUndefined()
-    await ui.press({ key: 'tab-all' })
+    await ui.press({ key: 'tab-look' })
     await ui.press({ key: 'design-dots' })
     expect(await shown(band)).toContain('●●●')
     await ui.press({ key: 'design-mini' })
@@ -326,6 +326,8 @@ test('вкладка «Все сессии» меняет вид, цвета и 
     await ui.press({ key: 'palette-heat' })
     expect((await ui.find({ key: 'design-blocks' }))?.text).toContain('Блоки ✓')
     expect((await ui.find({ key: 'palette-heat' }))?.text).toContain('Выбрано')
+    await ui.press({ key: 'tab-all' })
+    expect(await ui.find({ key: 'design-dots' })).toBeUndefined()
     await ui.select({ key: 'smartHours', value: 'days' })
     await ui.select({ key: 'smartPings', value: '5' })
     expect((await ui.find({ key: 'smartHours' }))?.props).toMatchObject({ value: 'days' })
@@ -334,6 +336,7 @@ test('вкладка «Все сессии» меняет вид, цвета и 
     expect(await shown(band)).toContain('прогрев выключен')
     await ui.press({ key: 'all-auto' })
     expect(await shown(band)).toContain('авто: греет')
+    await ui.press({ key: 'tab-look' })
     await ui.press({ key: 'switch-title' })
     await ui.press({ key: 'tab-session' })
     await ui.unmount()
@@ -403,9 +406,11 @@ test('«Применить ко всем» сбрасывает своё и в �
   expect(answer).toMatchObject({ text: expect.stringContaining('Эта сессия: Авто, как у всех') })
 })
 
-test('метка повторяет остаток кэша: точкой или цветом выбранной палитры', () => {
+test('метка повторяет остаток кэша: точкой, столбиком или цветом выбранной палитры', () => {
   const dot = (share: number) => titleMarkOf(DEFAULT_PREFS, 'warm', share, true)
-  expect([1, 0.7, 0.4, 0.1, 0].map(dot)).toEqual(['● ', '◕ ', '◑ ', '◔ ', '○ '])
+  expect([1, 0.7, 0.4, 0.1, 0].map(dot)).toEqual(['⦁ ', '⦁ ', '⦁ ', '⦁ ', '∘ '])
+  const bars = (share: number) => titleMarkOf({ ...DEFAULT_PREFS, titleStyle: 'bars' }, 'warm', share, true)
+  expect([1, 0.7, 0.6, 0.3, 0].map(bars)).toEqual(['☰ ', '☰ ', '☱ ', '☳ ', '☷ '])
   const color = (palette: 'traffic' | 'heat' | 'calm', isGuarded: boolean) =>
     (['warm', 'cooling', 'urgent', 'cold'] as const).map(mood => titleMarkOf({ ...DEFAULT_PREFS, titleStyle: 'color', palette }, mood, 0.5, isGuarded).trim()).join('')
   expect(color('traffic', false)).toBe('🟢🟡🔴⚪')
@@ -417,18 +422,21 @@ test('метка повторяет остаток кэша: точкой или
 
 test('метка стоит, пока прогрев включён, и меняется вместе с кэшем', async ($, on) => {
   const { clock, seen } = world(on, TUESDAY_NOON)
+  // Left by 1.4.0.
+  seen.title = '◕ Диалог'
   await start($)
-  expect(seen.title).toBe('Диалог')
   await talk($, 't1')
   await clock.advance(MIN)
-  expect(seen.title).toBe('● Диалог')
+  expect(seen.title).toBe('⦁ Диалог')
   await clock.advance(39 * MIN)
-  expect(seen.title).toBe('◑ Диалог')
+  expect(seen.title).toBe('⦁ Диалог')
   // The ping gives the cache another hour.
   await clock.advance(15 * MIN)
-  expect(seen.title).toBe('● Диалог')
+  expect(seen.title).toBe('⦁ Диалог')
   const ui = await $.ui.mount({ ...PANEL, surface: 'desktop' })
-  await ui.press({ key: 'tab-all' })
+  await ui.press({ key: 'tab-look' })
+  await ui.press({ key: 'mark-bars' })
+  expect(seen.title).toBe('☰ Диалог')
   await ui.press({ key: 'mark-color' })
   expect(seen.title).toBe('🟢 Диалог')
   await ui.press({ key: 'palette-heat' })
@@ -450,13 +458,13 @@ test('название, которое набрал человек, «Авто»
   await clock.advance(6 * MIN)
   expect(seen.title).toBe('Диалог')
   const ui = await $.ui.mount({ ...PANEL, surface: 'desktop' })
-  await ui.press({ key: 'tab-all' })
+  await ui.press({ key: 'tab-look' })
   expect(await shown(ui)).toContain('Это название набрали вы')
   await ui.unmount()
   await command($, '3ч')
-  expect(seen.title).toBe('● Диалог')
+  expect(seen.title).toBe('⦁ Диалог')
   await clock.advance(30 * MIN)
-  expect(seen.title).toBe('● Диалог')
+  expect(seen.title).toBe('⦁ Диалог')
   await command($, 'выкл')
   expect(seen.title).toBe('Диалог')
 })
@@ -486,7 +494,7 @@ test('виджет живёт отдельно от панели, закрыты
   await band.unmount()
 
   const ui = await $.ui.mount({ ...PANEL, surface: 'desktop' })
-  await ui.press({ key: 'tab-all' })
+  await ui.press({ key: 'tab-look' })
   await ui.press({ key: 'switch-widget' })
   expect([...panes.keys()]).toEqual([])
   await ui.press({ key: 'switch-widget' })

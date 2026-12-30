@@ -78,7 +78,7 @@ const TITLE_FIELD = /"title"\s*:\s*"((?:[^"\\]|\\.)*)"/
 const HISTORY_SHOWN = 5
 // In a list of the session's own settings: take the shared value.
 const AS_ALL = 'all'
-const TABS = [{ id: 'session', name: 'Эта сессия' }, { id: 'all', name: 'Все сессии' }] as const
+const TABS = [{ id: 'session', name: 'Эта сессия' }, { id: 'all', name: 'Все сессии' }, { id: 'look', name: 'Вид' }] as const
 // The look, shared by every session on this computer.
 const PREFS_KEY = 'prefs'
 // What the pings cost and saved, summed over every session, in input tokens at the API's price
@@ -1197,7 +1197,7 @@ export const register: Register = (on, options) => {
             <Button key={`tab-${t.id}`} label={t.id === tab ? `✓ ${t.name}` : t.name} variant={t.id === tab ? 'primary' : 'secondary'} onPress={() => $.state.set(PANEL_TAB, t.id)} />
           ))}
         </Box>
-        <Text dimColor>{isAll ? 'Вид меняется сразу везде. Режим и правила там, где не выбрано своё.' : 'Меняется только здесь, другие сессии не затронет.'}</Text>
+        <Text dimColor>{tab === 'look' ? 'Вид один для всех сессий и меняется сразу везде.' : isAll ? 'Общие правила. Действуют там, где не выбрано своё.' : 'Меняется только здесь, другие сессии не затронет.'}</Text>
       </Box>
     )
     const rules = (
@@ -1215,7 +1215,7 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    if (!isAll) return (
+    if (tab === 'session') return (
       <Box flexDirection="column" gap="md">
         {tabs}
         <Box flexDirection="column" gap="xs">
@@ -1281,54 +1281,9 @@ export const register: Register = (on, options) => {
       </Box>
     )
 
-    return (
+    if (tab === 'look') return (
       <Box flexDirection="column" gap="md">
         {tabs}
-
-        <Box flexDirection="column" gap="xs">
-          <Text weight="semibold">Режим по умолчанию</Text>
-          <Box gap="xs" flexWrap="wrap">
-            {MODES.filter(m => m.id === 'off' || m.id === 'auto').map(m => {
-              const isChosen = s.shared.smart === (m.id === 'auto')
-              return <Button key={`all-${m.id}`} label={isChosen ? `✓ ${m.name}` : m.name} variant={isChosen ? 'primary' : 'secondary'} onPress={() => setPrefs($, { smart: m.id === 'auto' })} />
-            })}
-          </Box>
-          <Text dimColor>{s.shared.smart
-            ? `Греет диалоги от ${tokens(s.shared.smartMin)}, пока вы отошли. Когда: ${hoursName(s.shared)}. Хватит на ${span(s.shared.smartPings * pingEvery + ttlMs)} после вашего сообщения.`
-            : 'Сессия греется, только если включить прогрев в ней самой.'}</Text>
-          {live.defaultOn && <Text color="warning">В настройках мода включено «Греть все новые сессии».</Text>}
-          <Select
-            key="timerHours"
-            label="«На время» начинать с"
-            options={Array.from({ length: MAX_HOURS }, (_, i) => ({ value: String(i + 1), label: `${i + 1} ч` }))}
-            value={String(s.shared.timerHours)}
-            onSelect={value => void setPrefs($, readOwn({ timerHours: Number(value) }))}
-          />
-        </Box>
-
-        {rules}
-
-        <Box flexDirection="column" gap="xs">
-          <Button key="apply-all" label="Применить ко всем сессиям сейчас" variant="primary" onPress={() => applyToAll($)} />
-          <Text dimColor>Сбросит всё, что выбрано в отдельных сессиях, и остановит их таймеры.</Text>
-        </Box>
-
-        {s.totals.pings > 0 && (
-          <Box flexDirection="column">
-            <Text weight="semibold">Выгода по всем сессиям</Text>
-            {totalRows(s.totals).map(([name, value]) => (
-              <Box justifyContent="space-between" columnGap={DETAIL_GAP}>
-                <Text dimColor>{name}</Text>
-                <Text tabular>{value}</Text>
-              </Box>
-            ))}
-            <Box justifyContent="space-between" columnGap={DETAIL_GAP}>
-              <Text>Итог</Text>
-              <Text bold tabular color={s.totals.saved >= s.totals.spent ? 'success' : 'warning'}>{signed(s.totals.saved - s.totals.spent)}</Text>
-            </Box>
-            <Text dimColor size="footnote">Оценка в условных входных токенах</Text>
-          </Box>
-        )}
 
         <Box flexDirection="column" gap="xs">
           <Text weight="semibold">Вид шкалы</Text>
@@ -1384,11 +1339,64 @@ export const register: Register = (on, options) => {
             <Box gap="xs" flexWrap="wrap">
               {TITLE_STYLES.map(style => {
                 const isChosen = style.id === s.shared.titleStyle
-                return <Button key={`mark-${style.id}`} label={isChosen ? `✓ ${style.name}` : style.name} variant={isChosen ? 'primary' : 'secondary'} onPress={() => setPrefs($, { titleStyle: style.id }).then(() => syncTitle($))} />
+                const label = titleMarkOf({ ...s.shared, titleStyle: style.id }, 'warm', 1, true) + style.name
+                return <Button key={`mark-${style.id}`} label={isChosen ? `✓ ${label}` : label} variant={isChosen ? 'primary' : 'secondary'} onPress={() => setPrefs($, { titleStyle: style.id }).then(() => syncTitle($))} />
               })}
             </Box>
           )}
+          {hasTitleMark && s.shared.titleStyle === 'color' && <Text dimColor size="footnote">Меньше цветной не бывает: в названии сессии цветные только эмодзи.</Text>}
         </Box>
+      </Box>
+    )
+
+    return (
+      <Box flexDirection="column" gap="md">
+        {tabs}
+
+        <Box flexDirection="column" gap="xs">
+          <Text weight="semibold">Режим по умолчанию</Text>
+          <Box gap="xs" flexWrap="wrap">
+            {MODES.filter(m => m.id === 'off' || m.id === 'auto').map(m => {
+              const isChosen = s.shared.smart === (m.id === 'auto')
+              return <Button key={`all-${m.id}`} label={isChosen ? `✓ ${m.name}` : m.name} variant={isChosen ? 'primary' : 'secondary'} onPress={() => setPrefs($, { smart: m.id === 'auto' })} />
+            })}
+          </Box>
+          <Text dimColor>{s.shared.smart
+            ? `Греет диалоги от ${tokens(s.shared.smartMin)}, пока вы отошли. Когда: ${hoursName(s.shared)}. Хватит на ${span(s.shared.smartPings * pingEvery + ttlMs)} после вашего сообщения.`
+            : 'Сессия греется, только если включить прогрев в ней самой.'}</Text>
+          {live.defaultOn && <Text color="warning">В настройках мода включено «Греть все новые сессии».</Text>}
+          <Select
+            key="timerHours"
+            label="«На время» начинать с"
+            options={Array.from({ length: MAX_HOURS }, (_, i) => ({ value: String(i + 1), label: `${i + 1} ч` }))}
+            value={String(s.shared.timerHours)}
+            onSelect={value => void setPrefs($, readOwn({ timerHours: Number(value) }))}
+          />
+        </Box>
+
+        {rules}
+
+        <Box flexDirection="column" gap="xs">
+          <Button key="apply-all" label="Применить ко всем сессиям сейчас" variant="primary" onPress={() => applyToAll($)} />
+          <Text dimColor>Сбросит всё, что выбрано в отдельных сессиях, и остановит их таймеры.</Text>
+        </Box>
+
+        {s.totals.pings > 0 && (
+          <Box flexDirection="column">
+            <Text weight="semibold">Выгода по всем сессиям</Text>
+            {totalRows(s.totals).map(([name, value]) => (
+              <Box justifyContent="space-between" columnGap={DETAIL_GAP}>
+                <Text dimColor>{name}</Text>
+                <Text tabular>{value}</Text>
+              </Box>
+            ))}
+            <Box justifyContent="space-between" columnGap={DETAIL_GAP}>
+              <Text>Итог</Text>
+              <Text bold tabular color={s.totals.saved >= s.totals.spent ? 'success' : 'warning'}>{signed(s.totals.saved - s.totals.spent)}</Text>
+            </Box>
+            <Text dimColor size="footnote">Оценка в условных входных токенах</Text>
+          </Box>
+        )}
       </Box>
     )
   })

@@ -20,8 +20,11 @@ export type KeepWarmPrefs = {
   details: boolean
   /** Whether the desktop app's side column gets the small widget by itself. */
   sideWidget: boolean
-  /** The mark before the session's title: a small dot that empties, or a bigger one in the palette's colours. */
-  titleStyle: 'dot' | 'color'
+  /**
+   * The mark before the session's title: a small dot, hollow once the cache is cold, a column of three
+   * bars that empties from the top, or a bigger circle in the palette's colours.
+   */
+  titleStyle: 'dot' | 'bars' | 'color'
   /** How many minutes before the cache's end the ping goes out. */
   leadMin: number
   /** The hours "for a time" starts with, 1 to 24. */
@@ -84,8 +87,8 @@ declare module 'claude-code' {
       own: KeepWarmOwn
       /** The last "apply to every session" this session has obeyed (ms since epoch). */
       appliedAt: number
-      /** Which half of the panel shows: this session's settings, or those shared by every session. */
-      panelTab: 'session' | 'all'
+      /** Which part of the panel shows: this session's settings, those shared by every session, or the look. */
+      panelTab: 'session' | 'all' | 'look'
       /** Whether the settings panel is open (the small widget is not the panel). */
       panelOpen: boolean
       /** When the conversation was last really used, the mod's own pings apart (ms since epoch); 0 = not in this run. */
